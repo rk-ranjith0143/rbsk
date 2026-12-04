@@ -1,11 +1,11 @@
-create table public.profiles (
+create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   email text not null,
   role text not null default 'user' check (role in ('admin', 'user')),
   created_at timestamptz not null default now()
 );
 
-create table public.forms (
+create table if not exists public.forms (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   title text not null check (char_length(title) between 1 and 100),
@@ -15,7 +15,7 @@ create table public.forms (
   updated_at timestamptz not null default now()
 );
 
-create table public.submissions (
+create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
   submitted_by uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -23,9 +23,9 @@ create table public.submissions (
   created_at timestamptz not null default now()
 );
 
-create index forms_owner_id_idx on public.forms (owner_id);
-create index submissions_form_id_idx on public.submissions (form_id);
-create index submissions_created_at_idx on public.submissions (created_at desc);
+create index if not exists forms_owner_id_idx on public.forms (owner_id);
+create index if not exists submissions_form_id_idx on public.submissions (form_id);
+create index if not exists submissions_created_at_idx on public.submissions (created_at desc);
 
 create or replace function public.handle_new_user()
 returns trigger
@@ -40,6 +40,7 @@ begin
 end;
 $$;
 
+drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
@@ -63,52 +64,60 @@ alter table public.profiles enable row level security;
 alter table public.forms enable row level security;
 alter table public.submissions enable row level security;
 
+drop policy if exists "Profiles are visible to self and admins" on public.profiles;
 create policy "Profiles are visible to self and admins"
   on public.profiles for select to authenticated
   using (id = (select auth.uid()) or (select public.is_admin()));
 
-create policy "Users read their forms and admins read all forms"
+drop policy if exists "Users read their forms and admins read all forms" on public.forms;
+drop policy if exists "Users create their own forms" on public.forms;
+drop policy if exists "Owners and admins update forms" on public.forms;
+drop policy if exists "Owners and admins delete forms" on public.forms;
+drop policy if exists "Authenticated users read forms" on public.forms;
+drop policy if exists "Admins create forms" on public.forms;
+drop policy if exists "Admins update forms" on public.forms;
+drop policy if exists "Admins delete forms" on public.forms;
+create policy "Authenticated users read forms"
   on public.forms for select to authenticated
-  using (owner_id = (select auth.uid()) or (select public.is_admin()));
+  using (true);
 
-create policy "Users create their own forms"
+create policy "Admins create forms"
   on public.forms for insert to authenticated
-  with check (owner_id = (select auth.uid()));
+  with check ((select public.is_admin()));
 
-create policy "Owners and admins update forms"
+create policy "Admins update forms"
   on public.forms for update to authenticated
-  using (owner_id = (select auth.uid()) or (select public.is_admin()))
-  with check (owner_id = (select auth.uid()) or (select public.is_admin()));
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
 
-create policy "Owners and admins delete forms"
+create policy "Admins delete forms"
   on public.forms for delete to authenticated
-  using (owner_id = (select auth.uid()) or (select public.is_admin()));
+  using ((select public.is_admin()));
 
-create policy "Owners and admins read form submissions"
+drop policy if exists "Owners and admins read form submissions" on public.submissions;
+drop policy if exists "Users submit to their own forms" on public.submissions;
+drop policy if exists "Authenticated users read responses" on public.submissions;
+drop policy if exists "Authenticated users submit responses" on public.submissions;
+drop policy if exists "Authenticated users update responses" on public.submissions;
+create policy "Authenticated users read responses"
   on public.submissions for select to authenticated
-  using (
-    (select public.is_admin())
-    or exists (
-      select 1
-      from public.forms
-      where forms.id = submissions.form_id
-        and forms.owner_id = (select auth.uid())
-    )
-  );
+  using (true);
 
-create policy "Users submit to their own forms"
+create policy "Authenticated users submit responses"
   on public.submissions for insert to authenticated
   with check (
     submitted_by = (select auth.uid())
-    and exists (
-      select 1
-      from public.forms
-      where forms.id = submissions.form_id
-        and (forms.owner_id = (select auth.uid()) or (select public.is_admin()))
-    )
+    and exists (select 1 from public.forms where forms.id = submissions.form_id)
   );
+
+create policy "Authenticated users update responses"
+  on public.submissions for update to authenticated
+  using (true)
+  with check (true);
 
 grant select on public.profiles to authenticated;
 grant select, insert, update, delete on public.forms to authenticated;
 grant select, insert on public.submissions to authenticated;
+revoke update on public.submissions from authenticated;
+grant update (data) on public.submissions to authenticated;
 grant execute on function public.is_admin() to authenticated;

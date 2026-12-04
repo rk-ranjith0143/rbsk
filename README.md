@@ -24,6 +24,8 @@ where email = 'admin@example.com';
 
 Only run this statement for a trusted account. Role changes are not available in the website.
 
+Administrators can create and delete forms. All signed-in users can fill out forms and view or edit responses. To apply these permissions to an existing project, run the updated [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor; it is safe to rerun on an existing setup.
+
 ## GitHub Pages deployment
 
 In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**. Add the repository Actions variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under **Settings → Secrets and variables → Actions → Variables**. The workflow at `.github/workflows/deploy.yml` builds and deploys the site on pushes to `main`.

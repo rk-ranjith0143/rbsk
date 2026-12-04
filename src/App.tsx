@@ -263,6 +263,32 @@ function App() {
     return true;
   }
 
+  async function updateResponse(submissionId: string, values: Record<string, Json>) {
+    if (!supabase) return false;
+    setError("");
+    const { data, error: updateError } = await supabase
+      .from("submissions")
+      .update({ data: values })
+      .eq("id", submissionId)
+      .select("*")
+      .single();
+
+    if (updateError) {
+      setError(updateError.message);
+      return false;
+    }
+
+    setSubmissions((current) =>
+      current.map((submission) =>
+        submission.id === submissionId
+          ? { ...data, data: data.data as Record<string, Json> }
+          : submission,
+      ),
+    );
+    setNotice("Response updated successfully.");
+    return true;
+  }
+
   if (!isSupabaseConfigured) {
     return (
       <main className="setup-screen">
@@ -381,9 +407,10 @@ function App() {
             <FormWorkspace
               form={selectedForm}
               submissions={submissions.filter((submission) => submission.form_id === selectedForm.id)}
-              canDelete={isAdmin || selectedForm.owner_id === session.user.id}
+              canDelete={isAdmin}
               onBack={() => { setActivePage("dashboard"); setSelectedFormId(null); }}
               onSubmit={submitResponse}
+              onUpdateResponse={updateResponse}
               onDelete={() => void deleteForm(selectedForm)}
               activeTab={activeTab}
               setActiveTab={setActiveTab}
@@ -447,7 +474,7 @@ function Dashboard({
           <h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, {profile.email.split("@")[0]}</h1>
           <p>Here’s what’s happening with your forms today.</p>
         </div>
-        <button className="button button-primary" onClick={onCreate}><Plus size={18} /> Create a form</button>
+        {isAdmin && <button className="button button-primary" onClick={onCreate}><Plus size={18} /> Create a form</button>}
       </section>
 
       <section className="stats-grid" aria-label="Workspace statistics">
@@ -458,7 +485,7 @@ function Dashboard({
 
       <section className="section-block">
         <div className="section-heading">
-          <div><h2>Your forms</h2><p>Build and manage your work forms.</p></div>
+          <div><h2>{isAdmin ? "All forms" : "Available forms"}</h2><p>{isAdmin ? "Build and manage workspace forms." : "Choose a form and submit a response."}</p></div>
           <label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search forms" aria-label="Search forms" /></label>
         </div>
         {forms.length > 0 ? (
@@ -469,7 +496,7 @@ function Dashboard({
                 <article className="form-card" key={form.id}>
                   <div className="form-card-top">
                     <div className={`form-icon form-icon-${index % 4}`}><FileText size={20} /></div>
-                    <button className="icon-button delete-form" title="Delete form" aria-label={`Delete ${form.title}`} onClick={() => onDelete(form)}><Trash2 size={16} /></button>
+                    {isAdmin && <button className="icon-button delete-form" title="Delete form" aria-label={`Delete ${form.title}`} onClick={() => onDelete(form)}><Trash2 size={16} /></button>}
                   </div>
                   <button className="form-card-title" onClick={() => onOpen(form)}>{form.title}</button>
                   <p className="form-card-description">{form.description || "No description yet."}</p>
@@ -489,15 +516,15 @@ function Dashboard({
           <div className="empty-state">
             <div className="empty-icon"><FilePlus2 size={25} /></div>
             <h3>{search ? "No forms found" : "A fresh start"}</h3>
-            <p>{search ? "Try a different search term." : "Create your first form and start collecting useful responses."}</p>
-            {!search && <button className="button button-primary" onClick={onCreate}><Plus size={17} /> Create your first form</button>}
+            <p>{search ? "Try a different search term." : isAdmin ? "Create your first form and start collecting useful responses." : "There are no forms available yet. Ask an administrator to create one."}</p>
+            {!search && isAdmin && <button className="button button-primary" onClick={onCreate}><Plus size={17} /> Create your first form</button>}
           </div>
         )}
       </section>
 
       <section className="section-block recent-block">
         <div className="section-heading">
-          <div><h2>Recent responses</h2><p>{isAdmin ? "Latest responses across the workspace." : "The latest activity on your forms."}</p></div>
+          <div><h2>Recent responses</h2><p>Latest responses across the workspace.</p></div>
         </div>
         {recentSubmissions.length > 0 ? (
           <div className="responses-table-wrap">
@@ -638,6 +665,7 @@ function FormWorkspace({
   canDelete,
   onBack,
   onSubmit,
+  onUpdateResponse,
   onDelete,
   activeTab,
   setActiveTab,
@@ -647,6 +675,7 @@ function FormWorkspace({
   canDelete: boolean;
   onBack: () => void;
   onSubmit: (form: WorkForm, values: Record<string, Json>) => Promise<boolean>;
+  onUpdateResponse: (submissionId: string, values: Record<string, Json>) => Promise<boolean>;
   onDelete: () => void;
   activeTab: "fill" | "responses";
   setActiveTab: (tab: "fill" | "responses") => void;
@@ -654,6 +683,9 @@ function FormWorkspace({
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState("");
+  const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(null);
+  const [editValues, setEditValues] = useState<Record<string, string | boolean>>({});
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -667,6 +699,37 @@ function FormWorkspace({
     const result = await onSubmit(form, values);
     setSubmitting(false);
     if (result) setValues({});
+  }
+
+  function startEditing(submission: Submission) {
+    setEditingSubmissionId(submission.id);
+    setEditValues(
+      Object.fromEntries(
+        form.fields.map((field) => [
+          field.id,
+          field.type === "checkbox"
+            ? Boolean(submission.data[field.id])
+            : String(submission.data[field.id] ?? ""),
+        ]),
+      ),
+    );
+    setLocalError("");
+  }
+
+  async function saveEditedResponse(submissionId: string) {
+    const missing = form.fields.find(
+      (field) => field.required && !editValues[field.id] && editValues[field.id] !== false,
+    );
+    if (missing) {
+      setLocalError(`“${missing.label}” is required.`);
+      return;
+    }
+
+    setLocalError("");
+    setSavingEdit(true);
+    const saved = await onUpdateResponse(submissionId, editValues);
+    setSavingEdit(false);
+    if (saved) setEditingSubmissionId(null);
   }
 
   return (
@@ -710,10 +773,45 @@ function FormWorkspace({
             <div className="submission-list">
               {submissions.map((submission, index) => (
                 <article className="submission-card" key={submission.id}>
-                  <div className="submission-card-head"><span className="response-number">RESPONSE {String(submissions.length - index).padStart(2, "0")}</span><span className="submission-date">{friendlyDate(submission.created_at)}</span></div>
-                  <div className="submission-answers">
-                    {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{String(submission.data[field.id] ?? (field.type === "checkbox" ? "No" : "—")) || "—"}</strong></div>)}
+                  <div className="submission-card-head">
+                    <span className="response-number">RESPONSE {String(submissions.length - index).padStart(2, "0")}</span>
+                    <div className="response-actions">
+                      <span className="submission-date">{friendlyDate(submission.created_at)}</span>
+                      {editingSubmissionId === submission.id ? (
+                        <>
+                          <button className="button button-secondary" disabled={savingEdit} onClick={() => { setEditingSubmissionId(null); setLocalError(""); }}>Cancel</button>
+                          <button className="button button-primary" disabled={savingEdit} onClick={() => void saveEditedResponse(submission.id)}>{savingEdit ? "Saving…" : "Save response"}</button>
+                        </>
+                      ) : (
+                        <button className="button button-secondary" onClick={() => startEditing(submission)}>Edit</button>
+                      )}
+                    </div>
                   </div>
+                  {editingSubmissionId === submission.id ? (
+                    <div className="submission-edit-fields">
+                      {form.fields.map((field) => (
+                        <label className="preview-field" key={field.id}>
+                          <span className="preview-label">{field.label}{field.required && <span className="required-star"> *</span>}</span>
+                          {field.type === "textarea" ? (
+                            <textarea required={field.required} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} rows={3} />
+                          ) : field.type === "select" ? (
+                            <select required={field.required} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                              <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
+                            </select>
+                          ) : field.type === "checkbox" ? (
+                            <span className="checkbox-answer"><input type="checkbox" checked={Boolean(editValues[field.id])} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.checked }))} /> Yes</span>
+                          ) : (
+                            <input type={field.type} required={field.required} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} />
+                          )}
+                        </label>
+                      ))}
+                      {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+                    </div>
+                  ) : (
+                    <div className="submission-answers">
+                      {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{String(submission.data[field.id] ?? (field.type === "checkbox" ? "No" : "—")) || "—"}</strong></div>)}
+                    </div>
+                  )}
                 </article>
               ))}
             </div>

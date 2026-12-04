@@ -165,7 +165,10 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--purple);
 .responses-total span { color: #999eaa; font-size: 9px; }
 .submission-list { display: grid; gap: 12px; }
 .submission-card { padding: 15px 17px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.submission-card-head { display: flex; justify-content: space-between; padding-bottom: 11px; border-bottom: 1px solid #eff0f3; }
+.submission-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-bottom: 11px; border-bottom: 1px solid #eff0f3; }
+.response-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.response-actions .button { min-height: 30px; padding: 0 10px; font-size: 10px; }
+.submission-edit-fields { padding-top: 4px; }
 .response-number { color: #8d929f; font-size: 9px; font-weight: 700; letter-spacing: .8px; }
 .submission-date { color: #999eaa; font-size: 10px; }
 .submission-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 22px; padding-top: 13px; }
