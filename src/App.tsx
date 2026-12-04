@@ -1,0 +1,727 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import type { Session } from "@supabase/supabase-js";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BarChart3,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ClipboardList,
+  Clock3,
+  FilePlus2,
+  FileText,
+  Hash,
+  LayoutDashboard,
+  LogOut,
+  Plus,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Text,
+  Trash2,
+  Type,
+  X,
+} from "lucide-react";
+import { isSupabaseConfigured, supabase } from "./supabase";
+import type { Json } from "./database.types";
+
+type Role = "admin" | "user";
+type FieldType = "text" | "textarea" | "number" | "date" | "select" | "checkbox";
+
+type FormField = {
+  id: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  options?: string[];
+};
+
+type WorkForm = {
+  id: string;
+  owner_id: string;
+  title: string;
+  description: string;
+  fields: FormField[];
+  created_at: string;
+};
+
+type Submission = {
+  id: string;
+  form_id: string;
+  submitted_by: string;
+  data: Record<string, Json>;
+  created_at: string;
+};
+
+type Profile = {
+  id: string;
+  email: string;
+  role: Role;
+};
+
+const fieldTypes: { value: FieldType; label: string; icon: typeof Type }[] = [
+  { value: "text", label: "Short answer", icon: Type },
+  { value: "textarea", label: "Long answer", icon: Text },
+  { value: "number", label: "Number", icon: Hash },
+  { value: "date", label: "Date", icon: Clock3 },
+  { value: "select", label: "Dropdown", icon: ChevronDown },
+  { value: "checkbox", label: "Checkbox", icon: CheckSquare },
+];
+
+function isFormField(value: unknown): value is FormField {
+  if (!value || typeof value !== "object") return false;
+  const field = value as Partial<FormField>;
+  return (
+    typeof field.id === "string" &&
+    typeof field.label === "string" &&
+    fieldTypes.some(({ value: type }) => type === field.type) &&
+    typeof field.required === "boolean"
+  );
+}
+
+function parseFields(value: Json): FormField[] {
+  return Array.isArray(value) ? value.filter(isFormField) : [];
+}
+
+function friendlyDate(value: string) {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
+}
+
+function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [forms, setForms] = useState<WorkForm[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [activePage, setActivePage] = useState<"dashboard" | "form">("dashboard");
+  const [selectedFormId, setSelectedFormId] = useState<string | null>(null);
+  const [showBuilder, setShowBuilder] = useState(false);
+  const [activeTab, setActiveTab] = useState<"fill" | "responses">("fill");
+  const [search, setSearch] = useState("");
+
+  const loadWorkspace = useCallback(async (userId: string) => {
+    if (!supabase) return;
+    setLoading(true);
+    setError("");
+
+    const [profileResult, formResult, submissionResult] = await Promise.all([
+      supabase.from("profiles").select("id,email,role").eq("id", userId).single(),
+      supabase.from("forms").select("*").order("created_at", { ascending: false }),
+      supabase.from("submissions").select("*").order("created_at", { ascending: false }),
+    ]);
+
+    const firstError = profileResult.error ?? formResult.error ?? submissionResult.error;
+    if (firstError || !profileResult.data || !formResult.data || !submissionResult.data) {
+      setError(firstError?.message ?? "Workspace data could not be loaded. Please try again.");
+      setLoading(false);
+      return;
+    }
+
+    setProfile(profileResult.data);
+    setForms(
+      formResult.data.map((form) => ({
+        ...form,
+        fields: parseFields(form.fields),
+      })),
+    );
+    setSubmissions(
+      submissionResult.data.map((submission) => ({
+        ...submission,
+        data:
+          submission.data && typeof submission.data === "object" && !Array.isArray(submission.data)
+            ? (submission.data as Record<string, Json>)
+            : {},
+      })),
+    );
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    supabase.auth.getSession().then(({ data, error: sessionError }) => {
+      if (!active) return;
+      if (sessionError) setError(sessionError.message);
+      setSession(data.session);
+      if (data.session) void loadWorkspace(data.session.user.id);
+      else setLoading(false);
+    });
+
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (nextSession) {
+        window.setTimeout(() => void loadWorkspace(nextSession.user.id), 0);
+      } else {
+        setProfile(null);
+        setForms([]);
+        setSubmissions([]);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      data.subscription.unsubscribe();
+    };
+  }, [loadWorkspace]);
+
+  const selectedForm = forms.find((form) => form.id === selectedFormId) ?? null;
+  const visibleForms = useMemo(
+    () => forms.filter((form) => form.title.toLowerCase().includes(search.toLowerCase())),
+    [forms, search],
+  );
+  const isAdmin = profile?.role === "admin";
+
+  async function handleAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) return;
+    const data = new FormData(event.currentTarget);
+    const email = String(data.get("email") ?? "").trim();
+    const password = String(data.get("password") ?? "");
+    setError("");
+    setNotice("");
+
+    const result =
+      authMode === "signin"
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({ email, password });
+
+    if (result.error) {
+      setError(result.error.message);
+    } else if (authMode === "signup" && !result.data.session) {
+      setNotice("Account created. Check your email to confirm your address, then sign in.");
+      setAuthMode("signin");
+    }
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) setError(signOutError.message);
+  }
+
+  async function saveForm(title: string, description: string, fields: FormField[]): Promise<string | null> {
+    if (!supabase) return "Supabase is not configured.";
+    const { data, error: saveError } = await supabase
+      .from("forms")
+      .insert({ title, description, fields: fields as unknown as Json })
+      .select("*")
+      .single();
+
+    if (saveError) {
+      return saveError.message;
+    }
+
+    setForms((current) => [{ ...data, fields }, ...current]);
+    setShowBuilder(false);
+    setSelectedFormId(data.id);
+    setActivePage("form");
+    setActiveTab("fill");
+    return null;
+  }
+
+  async function deleteForm(form: WorkForm) {
+    if (!supabase || !window.confirm(`Delete "${form.title}" and all its submissions?`)) return;
+    setError("");
+    const { error: deleteError } = await supabase.from("forms").delete().eq("id", form.id);
+    if (deleteError) {
+      setError(deleteError.message);
+      return;
+    }
+    setForms((current) => current.filter((item) => item.id !== form.id));
+    setSubmissions((current) => current.filter((item) => item.form_id !== form.id));
+  }
+
+  async function submitResponse(form: WorkForm, values: Record<string, Json>) {
+    if (!supabase) return false;
+    setError("");
+    const { data, error: submitError } = await supabase
+      .from("submissions")
+      .insert({ form_id: form.id, data: values })
+      .select("*")
+      .single();
+
+    if (submitError) {
+      setError(submitError.message);
+      return false;
+    }
+
+    setSubmissions((current) => [
+      { ...data, data: data.data as Record<string, Json> },
+      ...current,
+    ]);
+    setNotice("Response saved successfully.");
+    setActiveTab("responses");
+    return true;
+  }
+
+  if (!isSupabaseConfigured) {
+    return (
+      <main className="setup-screen">
+        <div className="setup-card">
+          <div className="brand-mark"><ClipboardList size={23} /></div>
+          <span className="eyebrow">RBSK WORKSPACE</span>
+          <h1>Connect your workspace</h1>
+          <p>Add your Supabase project URL and anon key to <code>.env.local</code> to enable sign-in and data storage.</p>
+          <div className="setup-note">
+            <ShieldCheck size={18} />
+            <span>Follow the setup steps in the project README. Keep your service-role key private.</span>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-intro">
+          <div className="brand-mark brand-mark-light"><ClipboardList size={23} /></div>
+          <span className="eyebrow">RBSK WORKSPACE</span>
+          <h1>Good work starts with a clear picture.</h1>
+          <p>Create the forms your team needs. Keep every response organized in one simple workspace.</p>
+          <div className="auth-quote"><Sparkles size={17} /> Forms, responses, and your workday — together.</div>
+        </div>
+        <section className="auth-panel">
+          <div className="auth-form-wrap">
+            <span className="eyebrow">{authMode === "signin" ? "WELCOME BACK" : "GET STARTED"}</span>
+            <h2>{authMode === "signin" ? "Sign in to your account" : "Create your account"}</h2>
+            <p className="muted">{authMode === "signin" ? "Enter your details to continue." : "Set up an account to start organizing your work."}</p>
+            <form className="stack-form" onSubmit={handleAuth}>
+              <label>Email address<input name="email" type="email" placeholder="you@company.com" autoComplete="email" required /></label>
+              <label>Password<input name="password" type="password" placeholder="At least 6 characters" autoComplete={authMode === "signin" ? "current-password" : "new-password"} minLength={6} required /></label>
+              <button className="button button-primary button-wide" type="submit">{authMode === "signin" ? "Sign in" : "Create account"}<ArrowRight size={17} /></button>
+            </form>
+            {error && <p className="alert alert-error" role="alert">{error}</p>}
+            {notice && <p className="alert alert-success" role="status">{notice}</p>}
+            <p className="auth-switch">
+              {authMode === "signin" ? "New to RBSK?" : "Already have an account?"}{" "}
+              <button type="button" onClick={() => { setError(""); setNotice(""); setAuthMode(authMode === "signin" ? "signup" : "signin"); }}>
+                {authMode === "signin" ? "Create an account" : "Sign in"}
+              </button>
+            </p>
+          </div>
+          <span className="auth-footer">A little more clarity in every workday.</span>
+        </section>
+      </main>
+    );
+  }
+
+  if (loading) {
+    return <main className="loading-screen"><span className="spinner" /><p>Getting your workspace ready…</p></main>;
+  }
+
+  if (!profile) {
+    return (
+      <main className="setup-screen">
+        <div className="setup-card">
+          <div className="brand-mark"><ShieldCheck size={23} /></div>
+          <span className="eyebrow">ACCOUNT SETUP</span>
+          <h1>Your profile could not be loaded</h1>
+          <p>{error || "The profile may not have been created yet. Check that you ran the Supabase schema setup."}</p>
+          <button className="button button-secondary" onClick={signOut}><LogOut size={16} /> Sign out</button>
+        </div>
+      </main>
+    );
+  }
+
+  const openForm = (form: WorkForm) => {
+    setSelectedFormId(form.id);
+    setActivePage("form");
+    setActiveTab("fill");
+    setNotice("");
+  };
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="brand-mark"><ClipboardList size={21} /></div>
+          <span>rbsk<span className="brand-dot">.</span></span>
+        </div>
+        <span className="sidebar-label">WORKSPACE</span>
+        <button className={`nav-item ${activePage === "dashboard" ? "active" : ""}`} onClick={() => { setActivePage("dashboard"); setSelectedFormId(null); }}>
+          <LayoutDashboard size={18} /> Dashboard
+        </button>
+        <button className={`nav-item ${activePage === "dashboard" ? "active-sub" : ""}`} onClick={() => { setActivePage("dashboard"); setSelectedFormId(null); }}>
+          <FileText size={18} /> My forms <span className="nav-count">{forms.length}</span>
+        </button>
+        <div className="sidebar-bottom">
+          <div className="sidebar-help"><div className="help-icon"><Sparkles size={16} /></div><strong>Made for your work</strong><span>Build a form that fits the way you work.</span></div>
+          <div className="user-card">
+            <div className="avatar">{profile.email.slice(0, 1).toUpperCase()}</div>
+            <div className="user-info"><strong>{profile.email.split("@")[0]}</strong><span>{isAdmin ? "Administrator" : "Team member"}</span></div>
+            <button className="icon-button logout-button" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={17} /></button>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "form" && selectedForm ? selectedForm.title : "Dashboard"}</strong></div>
+          <div className="topbar-right">
+            <span className={`role-pill ${isAdmin ? "admin-pill" : ""}`}>{isAdmin && <ShieldCheck size={13} />}{isAdmin ? "Admin" : "User"}</span>
+            <div className="avatar avatar-small">{profile.email.slice(0, 1).toUpperCase()}</div>
+          </div>
+        </header>
+
+        <div className="page-content">
+          {error && <div className="alert alert-error page-alert" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={16} /></button></div>}
+          {notice && <div className="alert alert-success page-alert" role="status"><Check size={16} /><span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice("")}><X size={16} /></button></div>}
+
+          {activePage === "form" && selectedForm ? (
+            <FormWorkspace
+              form={selectedForm}
+              submissions={submissions.filter((submission) => submission.form_id === selectedForm.id)}
+              canDelete={isAdmin || selectedForm.owner_id === session.user.id}
+              onBack={() => { setActivePage("dashboard"); setSelectedFormId(null); }}
+              onSubmit={submitResponse}
+              onDelete={() => void deleteForm(selectedForm)}
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+            />
+          ) : (
+            <Dashboard
+              profile={profile}
+              forms={visibleForms}
+              allFormsCount={forms.length}
+              submissions={submissions}
+              search={search}
+              setSearch={setSearch}
+              onCreate={() => setShowBuilder(true)}
+              onOpen={openForm}
+              onDelete={deleteForm}
+              onSelectTab={(form) => { openForm(form); setActiveTab("responses"); }}
+              isAdmin={isAdmin}
+            />
+          )}
+        </div>
+      </main>
+
+      {showBuilder && <FormBuilder onClose={() => setShowBuilder(false)} onSave={saveForm} />}
+    </div>
+  );
+}
+
+function Dashboard({
+  profile,
+  forms,
+  allFormsCount,
+  submissions,
+  search,
+  setSearch,
+  onCreate,
+  onOpen,
+  onDelete,
+  onSelectTab,
+  isAdmin,
+}: {
+  profile: Profile;
+  forms: WorkForm[];
+  allFormsCount: number;
+  submissions: Submission[];
+  search: string;
+  setSearch: (value: string) => void;
+  onCreate: () => void;
+  onOpen: (form: WorkForm) => void;
+  onDelete: (form: WorkForm) => void;
+  onSelectTab: (form: WorkForm) => void;
+  isAdmin: boolean;
+}) {
+  const recentSubmissions = submissions.slice(0, 5);
+  const formById = new Map(forms.map((form) => [form.id, form]));
+
+  return (
+    <>
+      <section className="welcome-row">
+        <div>
+          <span className="eyebrow">YOUR WORKSPACE</span>
+          <h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, {profile.email.split("@")[0]}</h1>
+          <p>Here’s what’s happening with your forms today.</p>
+        </div>
+        <button className="button button-primary" onClick={onCreate}><Plus size={18} /> Create a form</button>
+      </section>
+
+      <section className="stats-grid" aria-label="Workspace statistics">
+        <StatCard icon={<FileText size={19} />} label="Total forms" value={allFormsCount} detail="Ready to collect responses" color="lavender" />
+        <StatCard icon={<BarChart3 size={19} />} label="Responses" value={submissions.length} detail="Across all your forms" color="mint" />
+        <StatCard icon={<ClipboardList size={19} />} label="Active forms" value={allFormsCount} detail="Available in your workspace" color="peach" />
+      </section>
+
+      <section className="section-block">
+        <div className="section-heading">
+          <div><h2>Your forms</h2><p>Build and manage your work forms.</p></div>
+          <label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search forms" aria-label="Search forms" /></label>
+        </div>
+        {forms.length > 0 ? (
+          <div className="forms-grid">
+            {forms.map((form, index) => {
+              const count = submissions.filter((submission) => submission.form_id === form.id).length;
+              return (
+                <article className="form-card" key={form.id}>
+                  <div className="form-card-top">
+                    <div className={`form-icon form-icon-${index % 4}`}><FileText size={20} /></div>
+                    <button className="icon-button delete-form" title="Delete form" aria-label={`Delete ${form.title}`} onClick={() => onDelete(form)}><Trash2 size={16} /></button>
+                  </div>
+                  <button className="form-card-title" onClick={() => onOpen(form)}>{form.title}</button>
+                  <p className="form-card-description">{form.description || "No description yet."}</p>
+                  <div className="form-card-footer">
+                    <span><ClipboardList size={14} /> {form.fields.length} {form.fields.length === 1 ? "field" : "fields"}</span>
+                    <span><BarChart3 size={14} /> {count} {count === 1 ? "response" : "responses"}</span>
+                  </div>
+                  <div className="form-card-actions">
+                    <button className="text-button" onClick={() => onOpen(form)}>Open form <ArrowRight size={15} /></button>
+                    <button className="text-button muted-action" onClick={() => onSelectTab(form)}>Responses</button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="empty-state">
+            <div className="empty-icon"><FilePlus2 size={25} /></div>
+            <h3>{search ? "No forms found" : "A fresh start"}</h3>
+            <p>{search ? "Try a different search term." : "Create your first form and start collecting useful responses."}</p>
+            {!search && <button className="button button-primary" onClick={onCreate}><Plus size={17} /> Create your first form</button>}
+          </div>
+        )}
+      </section>
+
+      <section className="section-block recent-block">
+        <div className="section-heading">
+          <div><h2>Recent responses</h2><p>{isAdmin ? "Latest responses across the workspace." : "The latest activity on your forms."}</p></div>
+        </div>
+        {recentSubmissions.length > 0 ? (
+          <div className="responses-table-wrap">
+            <table className="responses-table">
+              <thead><tr><th>FORM</th><th>RESPONSE</th><th>SUBMITTED</th><th /></tr></thead>
+              <tbody>
+                {recentSubmissions.map((submission) => {
+                  const form = formById.get(submission.form_id);
+                  if (!form) return null;
+                  return (
+                    <tr key={submission.id}>
+                      <td><span className="table-form-icon"><FileText size={16} /></span><strong>{form.title}</strong></td>
+                      <td>{form.fields.slice(0, 1).map((field) => String(submission.data[field.id] ?? "—"))}</td>
+                      <td className="date-cell">{friendlyDate(submission.created_at)}</td>
+                      <td><button className="icon-button" aria-label={`View responses for ${form.title}`} onClick={() => onSelectTab(form)}><ArrowRight size={16} /></button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <div className="quiet-empty"><BarChart3 size={18} /><span>No responses yet. They’ll show up here once a form is submitted.</span></div>}
+      </section>
+    </>
+  );
+}
+
+function StatCard({ icon, label, value, detail, color }: { icon: React.ReactNode; label: string; value: number; detail: string; color: string }) {
+  return (
+    <article className="stat-card">
+      <div className={`stat-icon ${color}`}>{icon}</div>
+      <span className="stat-label">{label}</span>
+      <strong className="stat-value">{value.toLocaleString()}</strong>
+      <span className="stat-detail">{detail}</span>
+    </article>
+  );
+}
+
+function FormBuilder({ onClose, onSave }: { onClose: () => void; onSave: (title: string, description: string, fields: FormField[]) => Promise<string | null> }) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [fields, setFields] = useState<FormField[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  function addField(type: FieldType = "text") {
+    const option = fieldTypes.find((fieldType) => fieldType.value === type);
+    setFields((current) => [
+      ...current,
+      {
+        id: crypto.randomUUID(),
+        label: option?.label ?? "Question",
+        type,
+        required: false,
+        ...(type === "select" ? { options: ["Option 1", "Option 2"] } : {}),
+      },
+    ]);
+  }
+
+  function updateField(id: string, changes: Partial<FormField>) {
+    setFields((current) => current.map((field) => field.id === id ? { ...field, ...changes } : field));
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!title.trim()) {
+      setLocalError("Give your form a title before saving.");
+      return;
+    }
+    if (fields.some((field) => !field.label.trim())) {
+      setLocalError("Every field needs a question label.");
+      return;
+    }
+    setLocalError("");
+    setSaving(true);
+    const saveError = await onSave(title.trim(), description.trim(), fields);
+    if (saveError) setLocalError(saveError);
+    setSaving(false);
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="builder-modal" role="dialog" aria-modal="true" aria-labelledby="builder-title">
+        <header className="modal-header">
+          <div><span className="eyebrow">FORM BUILDER</span><h2 id="builder-title">Create a new form</h2></div>
+          <button className="icon-button" onClick={onClose} aria-label="Close form builder"><X size={20} /></button>
+        </header>
+        <form onSubmit={handleSubmit}>
+          <div className="builder-scroll">
+            <div className="builder-intro"><div className="builder-icon"><FilePlus2 size={22} /></div><div><strong>Start with the basics</strong><span>Give your form a name and a few details.</span></div></div>
+            <label className="builder-label">Form name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Weekly work report" maxLength={100} required autoFocus /></label>
+            <label className="builder-label">Description <span className="optional-label">Optional</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What is this form for?" rows={2} maxLength={500} /></label>
+            <div className="fields-heading"><div><strong>Questions</strong><span>{fields.length} {fields.length === 1 ? "field" : "fields"}</span></div></div>
+            {fields.length ? (
+              <div className="builder-fields">
+                {fields.map((field, index) => (
+                  <div className="builder-field" key={field.id}>
+                    <div className="field-number">{String(index + 1).padStart(2, "0")}</div>
+                    <div className="field-config">
+                      <div className="field-config-top">
+                        <input className="field-question" aria-label={`Question ${index + 1}`} value={field.label} onChange={(event) => updateField(field.id, { label: event.target.value })} placeholder="Write your question" maxLength={120} />
+                        <select aria-label={`Type for question ${index + 1}`} value={field.type} onChange={(event) => {
+                          const type = event.target.value as FieldType;
+                          updateField(field.id, { type, options: type === "select" ? ["Option 1", "Option 2"] : undefined });
+                        }}>
+                          {fieldTypes.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
+                        </select>
+                        <button className="icon-button field-remove" type="button" onClick={() => setFields((current) => current.filter((item) => item.id !== field.id))} aria-label={`Remove question ${index + 1}`}><Trash2 size={16} /></button>
+                      </div>
+                      {field.type === "select" && <label className="options-input">Choices, separated by commas<input value={(field.options ?? []).join(", ")} onChange={(event) => updateField(field.id, { options: event.target.value.split(",").map((option) => option.trim()).filter(Boolean) })} placeholder="Option 1, Option 2" /></label>}
+                      <label className="required-toggle"><input type="checkbox" checked={field.required} onChange={(event) => updateField(field.id, { required: event.target.checked })} /><span>Required</span></label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : <div className="no-fields"><Text size={19} /><span>Add the questions you want people to answer.</span></div>}
+            <div className="add-field-area">
+              <span className="add-field-label">ADD A QUESTION</span>
+              <div className="field-type-list">
+                {fieldTypes.map(({ value, label, icon: Icon }) => <button key={value} type="button" onClick={() => addField(value)}><Icon size={16} /><span>{label}</span><Plus size={15} /></button>)}
+              </div>
+            </div>
+            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+          </div>
+          <footer className="builder-footer">
+            <button className="button button-secondary" type="button" onClick={onClose}>Cancel</button>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Create form"}{!saving && <ArrowRight size={16} />}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function FormWorkspace({
+  form,
+  submissions,
+  canDelete,
+  onBack,
+  onSubmit,
+  onDelete,
+  activeTab,
+  setActiveTab,
+}: {
+  form: WorkForm;
+  submissions: Submission[];
+  canDelete: boolean;
+  onBack: () => void;
+  onSubmit: (form: WorkForm, values: Record<string, Json>) => Promise<boolean>;
+  onDelete: () => void;
+  activeTab: "fill" | "responses";
+  setActiveTab: (tab: "fill" | "responses") => void;
+}) {
+  const [values, setValues] = useState<Record<string, string | boolean>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const missing = form.fields.find((field) => field.required && !values[field.id] && values[field.id] !== false);
+    if (missing) {
+      setLocalError(`“${missing.label}” is required.`);
+      return;
+    }
+    setLocalError("");
+    setSubmitting(true);
+    const result = await onSubmit(form, values);
+    setSubmitting(false);
+    if (result) setValues({});
+  }
+
+  return (
+    <>
+      <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> Back to dashboard</button>
+      <section className="form-workspace-heading">
+        <div className="form-heading-icon"><FileText size={23} /></div>
+        <div className="form-heading-copy"><span className="eyebrow">YOUR FORM</span><h1>{form.title}</h1><p>{form.description || "No description provided."}</p></div>
+        {canDelete && <button className="button button-danger-outline" onClick={onDelete}><Trash2 size={16} /> Delete</button>}
+      </section>
+      <div className="workspace-tabs" role="tablist">
+        <button role="tab" aria-selected={activeTab === "fill"} className={activeTab === "fill" ? "selected" : ""} onClick={() => setActiveTab("fill")}><Text size={16} /> Fill out</button>
+        <button role="tab" aria-selected={activeTab === "responses"} className={activeTab === "responses" ? "selected" : ""} onClick={() => setActiveTab("responses")}><BarChart3 size={16} /> Responses <span className="tab-count">{submissions.length}</span></button>
+      </div>
+      {activeTab === "fill" ? (
+        <form className="form-preview" onSubmit={handleSubmit}>
+          <div className="preview-heading"><div className="preview-mark"><ClipboardList size={19} /></div><div><h2>{form.title}</h2><p>{form.description || "Fill in the details below."}</p></div></div>
+          {form.fields.length ? form.fields.map((field) => (
+            <label className="preview-field" key={field.id}>
+              <span className="preview-label">{field.label || "Untitled question"}{field.required && <span className="required-star"> *</span>}</span>
+              {field.type === "textarea" ? (
+                <textarea required={field.required} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder="Your answer" rows={3} />
+              ) : field.type === "select" ? (
+                <select required={field.required} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                  <option value="">Choose an option</option>{(field.options ?? []).map((option, index) => <option value={option} key={`${option}-${index}`}>{option}</option>)}
+                </select>
+              ) : field.type === "checkbox" ? (
+                <span className="checkbox-answer"><input type="checkbox" checked={Boolean(values[field.id])} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.checked }))} /> Yes</span>
+              ) : (
+                <input type={field.type} required={field.required} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : "Your answer"} />
+              )}
+            </label>
+          )) : <p className="no-form-questions">This form has no questions yet.</p>}
+          {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+          <div className="preview-footer"><span><ShieldCheck size={15} /> Your response is saved securely.</span><button className="button button-primary" type="submit" disabled={submitting || form.fields.length === 0}>{submitting ? "Submitting…" : "Submit response"}{!submitting && <ArrowRight size={16} />}</button></div>
+        </form>
+      ) : (
+        <section className="responses-panel">
+          <div className="responses-panel-heading"><div><h2>Form responses</h2><p>{submissions.length} {submissions.length === 1 ? "response" : "responses"} collected</p></div><div className="responses-total"><BarChart3 size={18} /><strong>{submissions.length}</strong><span>Total responses</span></div></div>
+          {submissions.length ? (
+            <div className="submission-list">
+              {submissions.map((submission, index) => (
+                <article className="submission-card" key={submission.id}>
+                  <div className="submission-card-head"><span className="response-number">RESPONSE {String(submissions.length - index).padStart(2, "0")}</span><span className="submission-date">{friendlyDate(submission.created_at)}</span></div>
+                  <div className="submission-answers">
+                    {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{String(submission.data[field.id] ?? (field.type === "checkbox" ? "No" : "—")) || "—"}</strong></div>)}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : <div className="empty-state responses-empty"><div className="empty-icon"><BarChart3 size={24} /></div><h3>No responses yet</h3><p>Once this form is submitted, responses will appear here.</p><button className="button button-primary" onClick={() => setActiveTab("fill")}><ArrowRight size={16} /> Fill out form</button></div>}
+        </section>
+      )}
+    </>
+  );
+}
+
+export default App;
