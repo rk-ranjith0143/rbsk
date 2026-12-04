@@ -96,7 +96,6 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [activePage, setActivePage] = useState<"dashboard" | "form">("dashboard");
   const [selectedFormId, setSelectedFormId] = useState<string | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
@@ -189,17 +188,8 @@ function App() {
     setError("");
     setNotice("");
 
-    const result =
-      authMode === "signin"
-        ? await supabase.auth.signInWithPassword({ email, password })
-        : await supabase.auth.signUp({ email, password });
-
-    if (result.error) {
-      setError(result.error.message);
-    } else if (authMode === "signup" && !result.data.session) {
-      setNotice("Account created. Check your email to confirm your address, then sign in.");
-      setAuthMode("signin");
-    }
+    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+    if (signInError) setError(signInError.message);
   }
 
   async function signOut() {
@@ -318,22 +308,16 @@ function App() {
         </div>
         <section className="auth-panel">
           <div className="auth-form-wrap">
-            <span className="eyebrow">{authMode === "signin" ? "WELCOME BACK" : "GET STARTED"}</span>
-            <h2>{authMode === "signin" ? "Sign in to your account" : "Create your account"}</h2>
-            <p className="muted">{authMode === "signin" ? "Enter your details to continue." : "Set up an account to start organizing your work."}</p>
+            <span className="eyebrow">WELCOME BACK</span>
+            <h2>Sign in to your account</h2>
+            <p className="muted">Sign in with the account provided by your administrator.</p>
             <form className="stack-form" onSubmit={handleAuth}>
               <label>Email address<input name="email" type="email" placeholder="you@company.com" autoComplete="email" required /></label>
-              <label>Password<input name="password" type="password" placeholder="At least 6 characters" autoComplete={authMode === "signin" ? "current-password" : "new-password"} minLength={6} required /></label>
-              <button className="button button-primary button-wide" type="submit">{authMode === "signin" ? "Sign in" : "Create account"}<ArrowRight size={17} /></button>
+              <label>Password<input name="password" type="password" placeholder="Password" autoComplete="current-password" required /></label>
+              <button className="button button-primary button-wide" type="submit">Sign in<ArrowRight size={17} /></button>
             </form>
             {error && <p className="alert alert-error" role="alert">{error}</p>}
             {notice && <p className="alert alert-success" role="status">{notice}</p>}
-            <p className="auth-switch">
-              {authMode === "signin" ? "New to RBSK?" : "Already have an account?"}{" "}
-              <button type="button" onClick={() => { setError(""); setNotice(""); setAuthMode(authMode === "signin" ? "signup" : "signin"); }}>
-                {authMode === "signin" ? "Create an account" : "Sign in"}
-              </button>
-            </p>
           </div>
           <span className="auth-footer">A little more clarity in every workday.</span>
         </section>
