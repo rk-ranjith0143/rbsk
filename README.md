@@ -14,7 +14,7 @@ A forms and submissions dashboard hosted on GitHub Pages, with Supabase providin
    npm run dev
    ```
 
-New accounts receive the `user` role. To grant the first administrator role, create an account, then run this in the Supabase SQL Editor using that account's email:
+Public account creation is disabled. To create the first administrator, add a user in Supabase **Authentication → Users**, then run this in the SQL Editor using that account's email:
 
 ```sql
 update public.profiles
@@ -24,7 +24,18 @@ where email = 'admin@example.com';
 
 Only run this statement for a trusted account. Role changes are not available in the website.
 
-Administrators can create and delete forms. All signed-in users can fill out forms and view or edit responses. To apply these permissions to an existing project, run the updated [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor; it is safe to rerun on an existing setup.
+Administrators can create user accounts with an initial password, and can create and delete forms. New accounts are regular users and can sign in without a forced password change. All signed-in users can fill out forms and view or edit responses. To apply these permissions to an existing project, run the updated [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor; it is safe to rerun on an existing setup.
+
+To prevent account creation outside the admin screen, disable **Allow new users to sign up** in Supabase **Authentication → Sign In / Providers**.
+
+To enable admin account creation, deploy the [`admin-create-user` Edge Function](./supabase/functions/admin-create-user/index.ts) with the Supabase CLI:
+
+```sh
+npx supabase login
+npx supabase functions deploy admin-create-user --project-ref ifijvgusffcvfkbnalpt
+```
+
+The function uses Supabase's `SUPABASE_SERVICE_ROLE_KEY` server-side secret. Keep it in Supabase Edge Function secrets only; never add it to GitHub Pages variables or browser code.
 
 ## GitHub Pages deployment
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import type { Session } from "@supabase/supabase-js";
+import { FunctionsHttpError, type Session } from "@supabase/supabase-js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,6 +21,7 @@ import {
   Text,
   Trash2,
   Type,
+  UserPlus,
   X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./supabase";
@@ -99,6 +100,7 @@ function App() {
   const [activePage, setActivePage] = useState<"dashboard" | "form">("dashboard");
   const [selectedFormId, setSelectedFormId] = useState<string | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [showUserCreator, setShowUserCreator] = useState(false);
   const [activeTab, setActiveTab] = useState<"fill" | "responses">("fill");
   const [search, setSearch] = useState("");
 
@@ -279,6 +281,26 @@ function App() {
     return true;
   }
 
+  async function createUser(email: string, password: string): Promise<string | null> {
+    if (!supabase) return "Supabase is not configured.";
+    const { error: createError } = await supabase.functions.invoke("admin-create-user", {
+      body: { email, password },
+    });
+
+    if (createError) {
+      if (createError instanceof FunctionsHttpError && createError.context instanceof Response) {
+        const body: unknown = await createError.context.clone().json().catch(() => null);
+        if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+          return body.error;
+        }
+      }
+      return createError.message;
+    }
+    setShowUserCreator(false);
+    setNotice(`Account created for ${email}. Share the password securely.`);
+    return null;
+  }
+
   if (!isSupabaseConfigured) {
     return (
       <main className="setup-screen">
@@ -408,6 +430,7 @@ function App() {
               search={search}
               setSearch={setSearch}
               onCreate={() => setShowBuilder(true)}
+              onAddUser={() => setShowUserCreator(true)}
               onOpen={openForm}
               onDelete={deleteForm}
               onSelectTab={(form) => { openForm(form); setActiveTab("responses"); }}
@@ -418,6 +441,7 @@ function App() {
       </main>
 
       {showBuilder && <FormBuilder onClose={() => setShowBuilder(false)} onSave={saveForm} />}
+      {showUserCreator && isAdmin && <UserCreator onClose={() => setShowUserCreator(false)} onCreate={createUser} />}
     </div>
   );
 }
@@ -430,6 +454,7 @@ function Dashboard({
   search,
   setSearch,
   onCreate,
+  onAddUser,
   onOpen,
   onDelete,
   onSelectTab,
@@ -442,6 +467,7 @@ function Dashboard({
   search: string;
   setSearch: (value: string) => void;
   onCreate: () => void;
+  onAddUser: () => void;
   onOpen: (form: WorkForm) => void;
   onDelete: (form: WorkForm) => void;
   onSelectTab: (form: WorkForm) => void;
@@ -458,7 +484,10 @@ function Dashboard({
           <h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, {profile.email.split("@")[0]}</h1>
           <p>Here’s what’s happening with your forms today.</p>
         </div>
-        {isAdmin && <button className="button button-primary" onClick={onCreate}><Plus size={18} /> Create a form</button>}
+        {isAdmin && <div className="welcome-actions">
+          <button className="button button-secondary" onClick={onAddUser}><UserPlus size={17} /> Add user</button>
+          <button className="button button-primary" onClick={onCreate}><Plus size={18} /> Create a form</button>
+        </div>}
       </section>
 
       <section className="stats-grid" aria-label="Workspace statistics">
@@ -636,6 +665,46 @@ function FormBuilder({ onClose, onSave }: { onClose: () => void; onSave: (title:
           <footer className="builder-footer">
             <button className="button button-secondary" type="button" onClick={onClose}>Cancel</button>
             <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Create form"}{!saving && <ArrowRight size={16} />}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, password: string) => Promise<string | null> }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    setSaving(true);
+    const createError = await onCreate(email.trim(), password);
+    if (createError) setLocalError(createError);
+    setSaving(false);
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section className="builder-modal user-modal" role="dialog" aria-modal="true" aria-labelledby="user-creator-title">
+        <header className="modal-header">
+          <div><span className="eyebrow">USER MANAGEMENT</span><h2 id="user-creator-title">Create a user account</h2></div>
+          <button className="icon-button" onClick={onClose} aria-label="Close user form" disabled={saving}><X size={20} /></button>
+        </header>
+        <form onSubmit={handleSubmit}>
+          <div className="builder-scroll">
+            <div className="builder-intro"><div className="builder-icon"><UserPlus size={22} /></div><div><strong>Set up a team member</strong><span>New accounts are created with the regular user role.</span></div></div>
+            <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@company.com" autoComplete="email" required autoFocus /></label>
+            <label className="builder-label">Initial password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} required /></label>
+            <p className="muted">The user can sign in with this password immediately and won’t be forced to change it. Share it securely.</p>
+            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+          </div>
+          <footer className="builder-footer">
+            <button className="button button-secondary" type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Creating…" : "Create user"}{!saving && <ArrowRight size={16} />}</button>
           </footer>
         </form>
       </section>

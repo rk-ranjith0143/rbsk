@@ -1,0 +1,95 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const allowedOrigins = new Set([
+  "https://rk-ranjith0143.github.io",
+  "http://localhost:5173",
+]);
+
+Deno.serve(async (request: Request) => {
+  const origin = request.headers.get("Origin");
+  if (origin && !allowedOrigins.has(origin)) {
+    return new Response("Origin not allowed", { status: 403 });
+  }
+
+  const headers = {
+    "Access-Control-Allow-Origin": origin ?? "https://rk-ranjith0143.github.io",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+
+  if (request.method === "OPTIONS") {
+    return new Response("ok", { headers });
+  }
+
+  const respond = (status: number, body: Record<string, string>) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...headers, "Content-Type": "application/json" },
+    });
+
+  if (request.method !== "POST") {
+    return respond(405, { error: "Method not allowed." });
+  }
+
+  const authorization = request.headers.get("Authorization");
+  if (!authorization?.startsWith("Bearer ")) {
+    return respond(401, { error: "Sign in as an administrator to create user accounts." });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+    return respond(500, { error: "The account service is not configured." });
+  }
+
+  const callerClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: authorization } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: { user }, error: authError } = await callerClient.auth.getUser();
+  if (authError || !user) {
+    return respond(401, { error: "Your session is invalid. Sign in again." });
+  }
+
+  const { data: profile, error: profileError } = await callerClient
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+  if (profileError || profile?.role !== "admin") {
+    return respond(403, { error: "Only administrators can create user accounts." });
+  }
+
+  let input: { email?: unknown; password?: unknown };
+  try {
+    input = await request.json();
+  } catch {
+    return respond(400, { error: "Request body must be valid JSON." });
+  }
+
+  const email = typeof input.email === "string" ? input.email.trim() : "";
+  const password = typeof input.password === "string" ? input.password : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return respond(400, { error: "Enter a valid email address." });
+  }
+  if (password.length < 8) {
+    return respond(400, { error: "Password must be at least 8 characters." });
+  }
+
+  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error: createError } = await adminClient.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  });
+
+  if (createError) {
+    return respond(400, { error: createError.message });
+  }
+
+  return respond(200, { id: data.user.id, email: data.user.email ?? email });
+});
