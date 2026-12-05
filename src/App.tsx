@@ -240,10 +240,16 @@ function formatAnswer(field: FormField, value: Json | undefined) {
   return String(value ?? "—") || "—";
 }
 
-function exportResponsesAsExcel(form: WorkForm, submissions: Submission[], allSubmissions: Submission[]) {
-  const headers = ["Response", "Submitted", ...form.fields.map((field) => field.label || "Untitled question")];
+function responderName(submission: Submission, users: Profile[], currentUser: Profile) {
+  const responder = [...users, currentUser].find((user) => user.id === submission.submitted_by);
+  return responder ? responder.email.split("@")[0] : "Unknown responder";
+}
+
+function exportResponsesAsExcel(form: WorkForm, submissions: Submission[], allSubmissions: Submission[], users: Profile[], currentUser: Profile) {
+  const headers = ["Response", "Responder", "Submitted", ...form.fields.map((field) => field.label || "Untitled question")];
   const rows = submissions.map((submission) => [
     String(allSubmissions.length - allSubmissions.findIndex((item) => item.id === submission.id)).padStart(2, "0"),
+    responderName(submission, users, currentUser),
     friendlyDate(submission.created_at),
     ...form.fields.map((field) => formatFieldAnswer(field, submission.data)),
   ]);
@@ -817,6 +823,8 @@ function App() {
               onDeleteResponse={(submission) => void deleteResponse(submission)}
               activeTab={activeTab}
               setActiveTab={setActiveTab}
+              users={users}
+              currentUser={profile}
             />
           ) : activePage === "choice-lists" && isAdmin ? (
             <ChoiceListsPage
@@ -1668,6 +1676,8 @@ function FormWorkspace({
   onDeleteResponse,
   activeTab,
   setActiveTab,
+  users,
+  currentUser,
 }: {
   form: WorkForm;
   submissions: Submission[];
@@ -1680,6 +1690,8 @@ function FormWorkspace({
   onDeleteResponse: (submission: Submission) => void;
   activeTab: "fill" | "responses";
   setActiveTab: (tab: "fill" | "responses") => void;
+  users: Profile[];
+  currentUser: Profile;
 }) {
   const [values, setValues] = useState<Record<string, FieldAnswer>>(() => getDefaultAnswers(form.fields));
   const [submitting, setSubmitting] = useState(false);
@@ -1695,6 +1707,7 @@ function FormWorkspace({
     if (!filter) return submissions;
     return submissions.filter((submission) =>
       friendlyDate(submission.created_at).toLowerCase().includes(filter) ||
+      responderName(submission, users, currentUser).toLowerCase().includes(filter) ||
       form.fields.some((field) => formatFieldAnswer(field, submission.data).toLowerCase().includes(filter))
     );
   }, [form.fields, responseFilter, submissions]);
@@ -1834,18 +1847,19 @@ function FormWorkspace({
           {submissions.length ? (
             <>
               <div className="response-table-toolbar">
-                <label className="response-filter"><Search size={16} /><input aria-label="Filter responses" placeholder="Filter by date or answer" value={responseFilter} onChange={(event) => { setResponseFilter(event.target.value); setResponsePage(1); }} />{responseFilter && <button className="icon-button" type="button" title="Clear filter" aria-label="Clear filter" onClick={() => { setResponseFilter(""); setResponsePage(1); }}><X size={15} /></button>}</label>
-                <div className="response-toolbar-actions"><span>{filteredSubmissions.length} {filteredSubmissions.length === 1 ? "result" : "results"}</span><button className="button button-secondary" type="button" disabled={!filteredSubmissions.length} onClick={() => exportResponsesAsExcel(form, filteredSubmissions, submissions)}><Download size={15} /> Export Excel</button></div>
+                <label className="response-filter"><Search size={16} /><input aria-label="Filter responses" placeholder="Filter by responder, date, or answer" value={responseFilter} onChange={(event) => { setResponseFilter(event.target.value); setResponsePage(1); }} />{responseFilter && <button className="icon-button" type="button" title="Clear filter" aria-label="Clear filter" onClick={() => { setResponseFilter(""); setResponsePage(1); }}><X size={15} /></button>}</label>
+                <div className="response-toolbar-actions"><span>{filteredSubmissions.length} {filteredSubmissions.length === 1 ? "result" : "results"}</span><button className="button button-secondary" type="button" disabled={!filteredSubmissions.length} onClick={() => exportResponsesAsExcel(form, filteredSubmissions, submissions, users, currentUser)}><Download size={15} /> Export Excel</button></div>
               </div>
               <div className="responses-table-wrap response-table-scroll">
                 <table className="responses-table response-data-table">
-                  <thead><tr><th>RESPONSE</th><th>SUBMITTED</th>{form.fields.map((field) => <th key={field.id}>{field.label || "Untitled question"}</th>)}<th>ACTIONS</th></tr></thead>
+                  <thead><tr><th>RESPONSE</th><th>RESPONDER</th><th>SUBMITTED</th>{form.fields.map((field) => <th key={field.id}>{field.label || "Untitled question"}</th>)}<th>ACTIONS</th></tr></thead>
                   <tbody>
                     {pageSubmissions.map((submission) => {
                       const responseNumber = submissions.length - submissions.findIndex((item) => item.id === submission.id);
                       return (
                           <tr key={submission.id}>
                             <td className="response-number-cell">{String(responseNumber).padStart(2, "0")}</td>
+                            <td className="response-answer-cell">{responderName(submission, users, currentUser)}</td>
                             <td className="date-cell">{friendlyDate(submission.created_at)}</td>
                             {form.fields.map((field) => <td className="response-answer-cell" key={field.id}>{formatFieldAnswer(field, submission.data)}</td>)}
                             <td>
@@ -1859,7 +1873,7 @@ function FormWorkspace({
                           </tr>
                       );
                     })}
-                    {!pageSubmissions.length && <tr><td className="response-filter-empty" colSpan={form.fields.length + 3}>No responses match this filter.</td></tr>}
+                    {!pageSubmissions.length && <tr><td className="response-filter-empty" colSpan={form.fields.length + 4}>No responses match this filter.</td></tr>}
                   </tbody>
                 </table>
               </div>
