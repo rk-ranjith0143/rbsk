@@ -356,19 +356,28 @@ function App() {
     }
 
     let active = true;
+    let loadedUserId: string | null = null;
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (!active) return;
       if (sessionError) setError(sessionError.message);
       setSession(data.session);
-      if (data.session) void loadWorkspace(data.session.user.id);
-      else setLoading(false);
+      if (data.session) {
+        loadedUserId = data.session.user.id;
+        void loadWorkspace(loadedUserId);
+      } else {
+        setLoading(false);
+      }
     });
 
     const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
-      if (nextSession && (event === "SIGNED_IN" || event === "USER_UPDATED")) {
+      if (nextSession && event === "SIGNED_IN" && loadedUserId !== nextSession.user.id) {
+        loadedUserId = nextSession.user.id;
+        window.setTimeout(() => void loadWorkspace(nextSession.user.id), 0);
+      } else if (nextSession && event === "USER_UPDATED") {
         window.setTimeout(() => void loadWorkspace(nextSession.user.id), 0);
       } else if (!nextSession) {
+        loadedUserId = null;
         setProfile(null);
         setUsers([]);
         setForms([]);
