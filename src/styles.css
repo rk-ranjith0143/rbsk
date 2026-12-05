@@ -214,6 +214,10 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--purple);
 .required-toggle input { width: 13px; height: 13px; }
 .options-input { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; color: #969ba7; font-size: 9px; }
 .options-input input { padding: 7px 8px; font-size: 10px; }
+.choice-list { display: grid; gap: 6px; }
+.choice-row { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: center; gap: 5px; }
+.choice-row .icon-button { width: 30px; height: 30px; }
+.choice-add { align-self: flex-start; min-height: 31px; padding: 0 10px; font-size: 10px; }
 .add-field-area { padding: 14px 0 2px; }
 .add-field-label { color: #a0a5af; font-size: 9px; font-weight: 700; letter-spacing: .8px; }
 .field-type-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }

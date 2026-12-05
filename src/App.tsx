@@ -738,6 +738,60 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
     setFields((current) => current.map((field) => field.id === id ? { ...field, ...changes } : field));
   }
 
+  function addChoice(id: string) {
+    setFields((current) => current.map((field) => field.id === id
+      ? { ...field, options: [...(field.options ?? []), ""] }
+      : field));
+  }
+
+  function updateChoice(id: string, index: number, value: string) {
+    setFields((current) => current.map((field) => {
+      if (field.id !== id) return field;
+      const previousOptions = field.options ?? [];
+      const previousChoice = previousOptions[index];
+      const options = previousOptions.map((option, optionIndex) => optionIndex === index ? value : option);
+      const defaultValue = field.type === "checkbox"
+        ? getCheckboxSelections(field.defaultValue)
+            .map((option) => option === previousChoice ? value : option)
+            .filter((option) => option && options.includes(option))
+        : typeof field.defaultValue === "string" && field.defaultValue === previousChoice
+          ? value || undefined
+          : field.defaultValue;
+      const nextDefaultValue = Array.isArray(defaultValue)
+        ? defaultValue.length ? defaultValue : undefined
+        : typeof defaultValue === "string" && !options.includes(defaultValue)
+          ? undefined
+          : defaultValue;
+      return {
+        ...field,
+        options,
+        defaultValue: nextDefaultValue,
+        defaultLocked: nextDefaultValue === undefined ? false : field.defaultLocked,
+      };
+    }));
+  }
+
+  function removeChoice(id: string, index: number) {
+    setFields((current) => current.map((field) => {
+      if (field.id !== id) return field;
+      const options = (field.options ?? []).filter((_, optionIndex) => optionIndex !== index);
+      const defaultValue = field.type === "checkbox"
+        ? getCheckboxSelections(field.defaultValue).filter((option) => options.includes(option))
+        : typeof field.defaultValue === "string" && options.includes(field.defaultValue)
+          ? field.defaultValue
+          : undefined;
+      const nextDefaultValue = Array.isArray(defaultValue)
+        ? defaultValue.length ? defaultValue : undefined
+        : defaultValue;
+      return {
+        ...field,
+        options,
+        defaultValue: nextDefaultValue,
+        defaultLocked: nextDefaultValue === undefined ? false : field.defaultLocked,
+      };
+    }));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!title.trim()) {
@@ -748,8 +802,11 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
       setLocalError("Every field needs a question label.");
       return;
     }
-    if (fields.some((field) => field.type === "checkbox" && !field.options?.length)) {
-      setLocalError("Every checkbox question needs at least one choice.");
+    if (fields.some((field) =>
+      (field.type === "checkbox" || field.type === "select") &&
+      (!field.options?.length || field.options.some((option) => !option.trim()))
+    )) {
+      setLocalError("Every choice needs a label.");
       return;
     }
     setLocalError("");
@@ -794,11 +851,6 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
                         <button className="icon-button field-remove" type="button" onClick={() => setFields((current) => current.filter((item) => item.id !== field.id))} aria-label={`Remove question ${index + 1}`}><Trash2 size={16} /></button>
                       </div>
                       {field.type === "select" && <>
-                        <label className="options-input">Choices, separated by commas<input value={(field.options ?? []).join(", ")} onChange={(event) => {
-                          const options = event.target.value.split(",").map((option) => option.trim()).filter(Boolean);
-                          const defaultValue = typeof field.defaultValue === "string" && options.includes(field.defaultValue) ? field.defaultValue : undefined;
-                          updateField(field.id, { options, defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
-                        }} placeholder="Option 1, Option 2" /></label>
                         <label className="options-input">Default answer<select value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
                           const defaultValue = event.target.value || undefined;
                           updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
@@ -807,15 +859,6 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
                         </select></label>
                       </>}
                       {field.type === "checkbox" && <>
-                        <label className="options-input">Choices, separated by commas<input value={(field.options ?? []).join(", ")} onChange={(event) => {
-                          const options = event.target.value.split(",").map((option) => option.trim()).filter(Boolean);
-                          const defaultValue = getCheckboxSelections(field.defaultValue).filter((option) => options.includes(option));
-                          updateField(field.id, {
-                            options,
-                            defaultValue: defaultValue.length ? defaultValue : undefined,
-                            defaultLocked: defaultValue.length ? field.defaultLocked : false,
-                          });
-                        }} placeholder="Option 1, Option 2" /></label>
                         <div className="options-input">
                           <span>Default answers</span>
                           <div className="checkbox-option-list">
@@ -841,6 +884,35 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
                           </div>
                         </div>
                       </>}
+                      {(field.type === "select" || field.type === "checkbox") && (
+                        <div className="options-input choices-editor">
+                          <span>Choices</span>
+                          <div className="choice-list">
+                            {(field.options ?? []).map((option, optionIndex) => (
+                              <div className="choice-row" key={optionIndex}>
+                                <input
+                                  aria-label={`Choice ${optionIndex + 1} for question ${index + 1}`}
+                                  value={option}
+                                  onChange={(event) => updateChoice(field.id, optionIndex, event.target.value)}
+                                  placeholder={`Choice ${optionIndex + 1}`}
+                                  required
+                                />
+                                <button
+                                  className="icon-button"
+                                  type="button"
+                                  onClick={() => removeChoice(field.id, optionIndex)}
+                                  aria-label={`Remove choice ${optionIndex + 1} from question ${index + 1}`}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          <button className="button button-secondary choice-add" type="button" onClick={() => addChoice(field.id)}>
+                            <Plus size={14} /> Add choice
+                          </button>
+                        </div>
+                      )}
                       {field.type === "textarea" ? (
                         <label className="options-input">Default answer<textarea rows={2} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
                           const defaultValue = event.target.value || undefined;
