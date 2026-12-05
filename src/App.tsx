@@ -43,6 +43,7 @@ type FormField = {
   required: boolean;
   options?: string[];
   calculatedFrom?: string;
+  conditionalRules?: Record<string, string[]>;
   defaultValue?: string | boolean | string[];
   defaultLocked?: boolean;
 };
@@ -116,6 +117,14 @@ function isFormField(value: unknown): value is FormField {
       field.options.includes(field.defaultValue));
   const calculatedFromIsValid =
     field.calculatedFrom === undefined || typeof field.calculatedFrom === "string";
+  const conditionalRulesAreValid =
+    field.conditionalRules === undefined ||
+    (typeof field.conditionalRules === "object" &&
+      field.conditionalRules !== null &&
+      !Array.isArray(field.conditionalRules) &&
+      Object.values(field.conditionalRules).every((targets) =>
+        Array.isArray(targets) && targets.every((target) => typeof target === "string")
+      ));
   return (
     typeof field.id === "string" &&
     typeof field.label === "string" &&
@@ -123,6 +132,7 @@ function isFormField(value: unknown): value is FormField {
     typeof field.required === "boolean" &&
     (field.defaultLocked === undefined || typeof field.defaultLocked === "boolean") &&
     calculatedFromIsValid &&
+    conditionalRulesAreValid &&
     optionsAreValid &&
     defaultValueIsValid &&
     selectDefaultIsValid
@@ -222,6 +232,38 @@ function getCheckboxSelections(value: unknown): string[] {
 
 function getPastedChoices(value: string) {
   return value.split(/[\t\r\n]+/).map((option) => option.trim()).filter(Boolean);
+}
+
+function getVisibleFieldIds(fields: FormField[], answers: Record<string, FieldAnswer>) {
+  let visible = new Set(fields.map((field) => field.id));
+
+  while (true) {
+    const nextVisible = new Set(visible);
+
+    for (const controller of fields) {
+      if (!nextVisible.has(controller.id) || controller.type !== "select") continue;
+      const rules = controller.conditionalRules;
+      if (!rules) continue;
+
+      const controlledIds = new Set(Object.values(rules).flat());
+      const selectedOption = String(answers[controller.id] ?? "");
+      const activeIds = new Set(rules[selectedOption] ?? []);
+
+      for (const targetId of controlledIds) {
+        if (!activeIds.has(targetId)) nextVisible.delete(targetId);
+      }
+    }
+
+    if (nextVisible.size === visible.size && [...nextVisible].every((id) => visible.has(id))) {
+      return visible;
+    }
+    visible = nextVisible;
+  }
+}
+
+function sanitizeVisibleAnswers(fields: FormField[], answers: Record<string, FieldAnswer>) {
+  const visibleIds = getVisibleFieldIds(fields, answers);
+  return Object.fromEntries(Object.entries(answers).filter(([fieldId]) => visibleIds.has(fieldId)));
 }
 
 function isMissingAnswer(field: FormField, value: FieldAnswer | undefined) {
@@ -1229,9 +1271,18 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
         : typeof defaultValue === "string" && !options.includes(defaultValue)
           ? undefined
           : defaultValue;
+      let conditionalRules = field.conditionalRules;
+      if (field.type === "select" && conditionalRules) {
+        conditionalRules = Object.fromEntries(
+          Object.entries(conditionalRules)
+            .filter(([option]) => option !== previousChoice)
+            .concat(replacements[0] ? [[replacements[0], conditionalRules[previousChoice] ?? []]] : [])
+        );
+      }
       return {
         ...field,
         options,
+        conditionalRules,
         defaultValue: nextDefaultValue,
         defaultLocked: nextDefaultValue === undefined ? false : field.defaultLocked,
       };
@@ -1245,6 +1296,7 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
   function removeChoice(id: string, index: number) {
     setFields((current) => current.map((field) => {
       if (field.id !== id) return field;
+      const removedChoice = field.options?.[index];
       const options = (field.options ?? []).filter((_, optionIndex) => optionIndex !== index);
       const defaultValue = field.type === "checkbox"
         ? getCheckboxSelections(field.defaultValue).filter((option) => options.includes(option))
@@ -1254,9 +1306,13 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
       const nextDefaultValue = Array.isArray(defaultValue)
         ? defaultValue.length ? defaultValue : undefined
         : defaultValue;
+      const conditionalRules = field.type === "select" && field.conditionalRules
+        ? Object.fromEntries(Object.entries(field.conditionalRules).filter(([option]) => option !== removedChoice))
+        : field.conditionalRules;
       return {
         ...field,
         options,
+        conditionalRules,
         defaultValue: nextDefaultValue,
         defaultLocked: nextDefaultValue === undefined ? false : field.defaultLocked,
       };
@@ -1394,6 +1450,41 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                         }}>
                           <option value="">No default</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
                         </select></label>
+                        <div className="options-input conditional-rules-editor">
+                          <span>Show follow-up questions</span>
+                          {(field.options ?? []).map((option, optionIndex) => (
+                            <div className="conditional-rule" key={`${field.id}-${optionIndex}`}>
+                              <strong>{option || `Choice ${optionIndex + 1}`}</strong>
+                              <div className="conditional-rule-fields">
+                                {fields.filter((target) => target.id !== field.id).map((target) => {
+                                  const targetIds = field.conditionalRules?.[option] ?? [];
+                                  const checked = targetIds.includes(target.id);
+                                  return (
+                                    <label key={target.id}>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(event) => {
+                                          const nextIds = event.target.checked
+                                            ? [...targetIds, target.id]
+                                            : targetIds.filter((targetId) => targetId !== target.id);
+                                          updateField(field.id, {
+                                            conditionalRules: {
+                                              ...(field.conditionalRules ?? {}),
+                                              [option]: nextIds,
+                                            },
+                                          });
+                                        }}
+                                      />
+                                      {target.label || "Untitled question"}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                          <span className="choice-list-note">Unselected questions stay hidden and their saved answers are cleared.</span>
+                        </div>
                       </>}
                       {field.type === "checkbox" && <>
                         <div className="options-input">
@@ -1728,20 +1819,30 @@ function FormWorkspace({
   );
   const firstResponseIndex = filteredSubmissions.length ? (currentPage - 1) * responsePageSize + 1 : 0;
   const lastResponseIndex = Math.min(currentPage * responsePageSize, filteredSubmissions.length);
+  const visibleFieldIds = getVisibleFieldIds(form.fields, values);
+  const visibleEditFieldIds = getVisibleFieldIds(form.fields, editValues);
   const editingSubmission = submissions.find((submission) => submission.id === editingSubmissionId) ?? null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const missing = form.fields.find((field) => field.required && isMissingAnswer(field, values[field.id]));
+    const sanitizedValues = sanitizeVisibleAnswers(form.fields, values);
+    setValues(sanitizedValues);
+    const visibleFieldIds = getVisibleFieldIds(form.fields, sanitizedValues);
+    const missing = form.fields.find((field) =>
+      visibleFieldIds.has(field.id) &&
+      field.required &&
+      isMissingAnswer(field, sanitizedValues[field.id])
+    );
     if (missing) {
       setLocalError(`“${missing.label}” is required.`);
       return;
     }
     const invalidMobile = form.fields.find((field) =>
+      visibleFieldIds.has(field.id) &&
       field.type === "india-mobile" &&
       !field.defaultLocked &&
-      !isMissingAnswer(field, values[field.id]) &&
-      !isValidIndiaMobile(values[field.id])
+      !isMissingAnswer(field, sanitizedValues[field.id]) &&
+      !isValidIndiaMobile(sanitizedValues[field.id])
     );
     if (invalidMobile) {
       setLocalError(`“${invalidMobile.label}” must be a valid Indian mobile number.`);
@@ -1749,7 +1850,7 @@ function FormWorkspace({
     }
     setLocalError("");
     setSubmitting(true);
-    const result = await onSubmit(form, values);
+    const result = await onSubmit(form, sanitizedValues);
     setSubmitting(false);
     if (result) setValues(getDefaultAnswers(form.fields));
   }
@@ -1777,18 +1878,22 @@ function FormWorkspace({
   }
 
   async function saveEditedResponse(submissionId: string) {
+    const sanitizedEditValues = sanitizeVisibleAnswers(form.fields, editValues);
+    setEditValues(sanitizedEditValues);
+    const visibleEditFieldIds = getVisibleFieldIds(form.fields, sanitizedEditValues);
     const missing = form.fields.find(
-      (field) => field.required && isMissingAnswer(field, editValues[field.id]),
+      (field) => visibleEditFieldIds.has(field.id) && field.required && isMissingAnswer(field, sanitizedEditValues[field.id]),
     );
     if (missing) {
       setLocalError(`“${missing.label}” is required.`);
       return;
     }
     const invalidMobile = form.fields.find((field) =>
+      visibleEditFieldIds.has(field.id) &&
       field.type === "india-mobile" &&
       !field.defaultLocked &&
-      !isMissingAnswer(field, editValues[field.id]) &&
-      !isValidIndiaMobile(editValues[field.id])
+      !isMissingAnswer(field, sanitizedEditValues[field.id]) &&
+      !isValidIndiaMobile(sanitizedEditValues[field.id])
     );
     if (invalidMobile) {
       setLocalError(`“${invalidMobile.label}” must be a valid Indian mobile number.`);
@@ -1797,7 +1902,7 @@ function FormWorkspace({
 
     setLocalError("");
     setSavingEdit(true);
-    const saved = await onUpdateResponse(submissionId, editValues);
+    const saved = await onUpdateResponse(submissionId, sanitizedEditValues);
     setSavingEdit(false);
     if (saved) setEditingSubmissionId(null);
   }
@@ -1820,7 +1925,7 @@ function FormWorkspace({
       {activeTab === "fill" ? (
         <form className="form-preview" onSubmit={handleSubmit}>
           <div className="preview-heading"><div className="preview-mark"><ClipboardList size={19} /></div><div><h2>{form.title}</h2><p>{form.description || "Fill in the details below."}</p></div></div>
-          {form.fields.length ? form.fields.map((field) => field.type === "age" ? (
+          {form.fields.length ? form.fields.filter((field) => visibleFieldIds.has(field.id)).map((field) => field.type === "age" ? (
             <label className="preview-field" key={field.id}>
               <span className="preview-label">{field.label || "Age"}</span>
               <output className="calculated-age">{calculateAge(field.calculatedFrom ? values[field.calculatedFrom] : undefined)}</output>
@@ -1839,7 +1944,7 @@ function FormWorkspace({
               {field.type === "textarea" ? (
                 <textarea required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder="Your answer" rows={3} />
               ) : field.type === "select" ? (
-                <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => sanitizeVisibleAnswers(form.fields, { ...current, [field.id]: event.target.value }))}>
                   <option value="">Choose an option</option>{(field.options ?? []).map((option, index) => <option value={option} key={`${option}-${index}`}>{option}</option>)}
                 </select>
               ) : (
@@ -1904,7 +2009,7 @@ function FormWorkspace({
             </header>
             <form onSubmit={(event) => { event.preventDefault(); void saveEditedResponse(editingSubmission.id); }}>
               <div className="builder-scroll response-editor-fields">
-                {form.fields.map((field) => field.type === "age" ? (
+                {form.fields.filter((field) => visibleEditFieldIds.has(field.id)).map((field) => field.type === "age" ? (
                   <label className="preview-field" key={field.id}>
                     <span className="preview-label">{field.label || "Age"}</span>
                     <output className="calculated-age">{calculateAge(field.calculatedFrom ? editValues[field.calculatedFrom] : undefined)}</output>
@@ -1917,7 +2022,7 @@ function FormWorkspace({
                     {field.type === "textarea" ? (
                       <textarea required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} rows={3} />
                     ) : field.type === "select" ? (
-                      <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                      <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => sanitizeVisibleAnswers(form.fields, { ...current, [field.id]: event.target.value }))}>
                         <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
                       </select>
                     ) : (

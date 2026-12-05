@@ -241,6 +241,12 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--purple);
 .choice-row { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: center; gap: 5px; }
 .choice-row .icon-button { width: 30px; height: 30px; }
 .choice-add { align-self: flex-start; min-height: 31px; padding: 0 10px; font-size: 10px; }
+.conditional-rules-editor { gap: 7px; }
+.conditional-rule { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; padding: 7px; border: 1px solid #ececf1; border-radius: 7px; }
+.conditional-rule strong { color: #626978; font-size: 9px; }
+.conditional-rule-fields { display: flex; flex-wrap: wrap; gap: 5px 10px; }
+.conditional-rule-fields label { display: inline-flex; align-items: center; gap: 5px; color: #737987; }
+.conditional-rule-fields input { width: 13px; height: 13px; padding: 0; }
 .choice-list-title { margin: 0 0 10px; font: 700 13px Manrope, sans-serif; }
 .choice-list-count { color: #999eaa; font-size: 9px; }
 .choice-list-values { display: flex; flex-wrap: wrap; gap: 5px; min-height: 24px; }
