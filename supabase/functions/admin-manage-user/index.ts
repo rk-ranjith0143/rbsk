@@ -85,9 +85,13 @@ Deno.serve(async (request: Request) => {
   if (!target) return respond(404, { error: "That user account no longer exists." });
 
   if (action === "reset-password") {
-    const password = typeof body.password === "string" ? body.password : "";
-    if (password.length < 8) return respond(400, { error: "Password must be at least 8 characters." });
-    const { error: passwordError } = await adminClient.auth.admin.updateUserById(userId, { password });
+    const defaultPassword = Deno.env.get("DEFAULT_USER_PASSWORD");
+    if (!defaultPassword || defaultPassword.length < 8) {
+      return respond(500, { error: "The default account password is not configured correctly." });
+    }
+    const { error: passwordError } = await adminClient.auth.admin.updateUserById(userId, {
+      password: defaultPassword,
+    });
     if (passwordError) return respond(400, { error: passwordError.message });
     return respond(200, { message: "Password reset successfully." });
   }

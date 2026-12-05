@@ -225,7 +225,6 @@ function App() {
   const [editingChoiceList, setEditingChoiceList] = useState<ChoiceList | null>(null);
   const [showUserCreator, setShowUserCreator] = useState(false);
   const [editingUser, setEditingUser] = useState<Profile | null>(null);
-  const [resettingUser, setResettingUser] = useState<Profile | null>(null);
   const [activeTab, setActiveTab] = useState<"fill" | "responses">("fill");
   const [search, setSearch] = useState("");
 
@@ -504,10 +503,10 @@ function App() {
     return true;
   }
 
-  async function createUser(email: string, password: string, role: Role): Promise<string | null> {
+  async function createUser(email: string, role: Role): Promise<string | null> {
     if (!supabase) return "Supabase is not configured.";
     const { error: createError } = await supabase.functions.invoke("admin-create-user", {
-      body: { email, password, role },
+      body: { email, role },
     });
 
     if (createError) {
@@ -523,14 +522,14 @@ function App() {
     } else {
       setUsers(userData);
     }
-    setNotice(`Account created for ${email} as ${role === "admin" ? "an administrator" : "a team member"}. Share the password securely.`);
+    setNotice(`Account created for ${email} as ${role === "admin" ? "an administrator" : "a team member"}. The account uses the default password.`);
     return null;
   }
 
   async function manageUser(
     user: Profile,
     action: "update" | "delete" | "reset-password",
-    changes: { email?: string; role?: Role; password?: string } = {},
+    changes: { email?: string; role?: Role } = {},
   ): Promise<string | null> {
     if (!supabase) return "Supabase is not configured.";
     const { error: manageError } = await supabase.functions.invoke("admin-manage-user", {
@@ -550,6 +549,12 @@ function App() {
       setNotice(`Password reset for ${user.email}.`);
     }
     return null;
+  }
+
+  async function resetUserPassword(user: Profile) {
+    if (!window.confirm(`Reset ${user.email}'s password to the default password?`)) return;
+    const resetError = await manageUser(user, "reset-password");
+    if (resetError) setError(resetError);
   }
 
   async function deleteUser(user: Profile) {
@@ -717,7 +722,7 @@ function App() {
               currentUserId={profile.id}
               onCreate={() => setShowUserCreator(true)}
               onEdit={setEditingUser}
-              onResetPassword={setResettingUser}
+              onResetPassword={(user) => void resetUserPassword(user)}
               onDelete={(user) => void deleteUser(user)}
             />
           ) : (
@@ -744,7 +749,6 @@ function App() {
       {showChoiceListBuilder && isAdmin && <ChoiceListBuilder list={editingChoiceList ?? undefined} onClose={closeChoiceListBuilder} onSave={saveChoiceList} />}
       {showUserCreator && isAdmin && <UserCreator onClose={() => setShowUserCreator(false)} onCreate={createUser} />}
       {editingUser && isAdmin && <UserEditor user={editingUser} currentUserId={profile.id} onClose={() => setEditingUser(null)} onSave={(email, role) => manageUser(editingUser, "update", { email, role })} />}
-      {resettingUser && isAdmin && <PasswordResetter user={resettingUser} onClose={() => setResettingUser(null)} onReset={(password) => manageUser(resettingUser, "reset-password", { password })} />}
     </div>
   );
 }
@@ -1466,61 +1470,8 @@ function UserEditor({
   );
 }
 
-function PasswordResetter({
-  user,
-  onClose,
-  onReset,
-}: {
-  user: Profile;
-  onClose: () => void;
-  onReset: (password: string) => Promise<string | null>;
-}) {
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [localError, setLocalError] = useState("");
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setLocalError("");
-    if (password !== confirmPassword) {
-      setLocalError("Passwords do not match.");
-      return;
-    }
-    setSaving(true);
-    const resetError = await onReset(password);
-    setSaving(false);
-    if (resetError) setLocalError(resetError);
-    else onClose();
-  }
-
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
-      <section className="builder-modal user-modal" role="dialog" aria-modal="true" aria-labelledby="password-reset-title">
-        <header className="modal-header">
-          <div><span className="eyebrow">USER MANAGEMENT</span><h2 id="password-reset-title">Reset password</h2></div>
-          <button className="icon-button" onClick={onClose} aria-label="Close password reset" disabled={saving}><X size={20} /></button>
-        </header>
-        <form onSubmit={handleSubmit}>
-          <div className="builder-scroll">
-            <p className="muted">Set a new password for <strong>{user.email}</strong>. They can sign in with it immediately.</p>
-            <label className="builder-label">New password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={8} required autoFocus /></label>
-            <label className="builder-label">Confirm new password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>
-            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
-          </div>
-          <footer className="builder-footer">
-            <button className="button button-secondary" type="button" onClick={onClose} disabled={saving}>Cancel</button>
-            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Resetting…" : "Reset password"}{!saving && <ArrowRight size={16} />}</button>
-          </footer>
-        </form>
-      </section>
-    </div>
-  );
-}
-
-function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, password: string, role: Role) => Promise<string | null> }) {
+function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, role: Role) => Promise<string | null> }) {
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("user");
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
@@ -1529,7 +1480,7 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
     event.preventDefault();
     setLocalError("");
     setSaving(true);
-    const createError = await onCreate(email.trim(), password, role);
+    const createError = await onCreate(email.trim(), role);
     if (createError) setLocalError(createError);
     setSaving(false);
   }
@@ -1545,12 +1496,11 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
           <div className="builder-scroll">
             <div className="builder-intro"><div className="builder-icon"><UserPlus size={22} /></div><div><strong>Set up a workspace account</strong><span>Choose the access level for this account.</span></div></div>
             <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@company.com" autoComplete="email" required autoFocus /></label>
-            <label className="builder-label">Initial password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} required /></label>
             <label className="builder-label">Role<select value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "user")}>
               <option value="user">Team member</option>
               <option value="admin">Administrator</option>
             </select></label>
-            <p className="muted">The user can sign in with this password immediately and won’t be forced to change it. Share it securely.</p>
+            <p className="muted">The new account uses the configured default password and can sign in immediately. Share it securely.</p>
             {localError && <p className="alert alert-error" role="alert">{localError}</p>}
           </div>
           <footer className="builder-footer">

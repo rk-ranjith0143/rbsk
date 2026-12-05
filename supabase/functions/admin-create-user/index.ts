@@ -77,16 +77,16 @@ Deno.serve(async (request: Request) => {
   }
 
   const email = typeof body.email === "string" ? body.email.trim() : "";
-  const password = typeof body.password === "string" ? body.password : "";
   const role = body.role === undefined ? "user" : body.role;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return respond(400, { error: "Enter a valid email address." });
   }
-  if (password.length < 8) {
-    return respond(400, { error: "Password must be at least 8 characters." });
-  }
   if (role !== "admin" && role !== "user") {
     return respond(400, { error: "Choose a valid account role." });
+  }
+  const defaultPassword = Deno.env.get("DEFAULT_USER_PASSWORD");
+  if (!defaultPassword || defaultPassword.length < 8) {
+    return respond(500, { error: "The default account password is not configured correctly." });
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
@@ -94,7 +94,7 @@ Deno.serve(async (request: Request) => {
   });
   const { data, error: createError } = await adminClient.auth.admin.createUser({
     email,
-    password,
+    password: defaultPassword,
     email_confirm: true,
   });
 
