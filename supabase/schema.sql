@@ -147,6 +147,7 @@ create policy "Authenticated users update responses"
   with check (true);
 
 grant select on public.profiles to authenticated;
+grant select, update on public.profiles to service_role;
 grant select, insert, update, delete on public.forms to authenticated;
 grant select, insert, update, delete on public.choice_lists to authenticated;
 grant select, insert on public.submissions to authenticated;
