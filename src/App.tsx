@@ -364,11 +364,11 @@ function App() {
       else setLoading(false);
     });
 
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
-      if (nextSession) {
+      if (nextSession && (event === "SIGNED_IN" || event === "USER_UPDATED")) {
         window.setTimeout(() => void loadWorkspace(nextSession.user.id), 0);
-      } else {
+      } else if (!nextSession) {
         setProfile(null);
         setUsers([]);
         setForms([]);
