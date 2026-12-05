@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { FunctionsHttpError, type Session } from "@supabase/supabase-js";
 import {
   ArrowLeft,
@@ -1682,6 +1682,7 @@ function FormWorkspace({
   );
   const firstResponseIndex = filteredSubmissions.length ? (currentPage - 1) * responsePageSize + 1 : 0;
   const lastResponseIndex = Math.min(currentPage * responsePageSize, filteredSubmissions.length);
+  const editingSubmission = submissions.find((submission) => submission.id === editingSubmissionId) ?? null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1721,6 +1722,11 @@ function FormWorkspace({
         ]),
       ),
     );
+    setLocalError("");
+  }
+
+  function closeResponseEditor() {
+    setEditingSubmissionId(null);
     setLocalError("");
   }
 
@@ -1813,54 +1819,20 @@ function FormWorkspace({
                   <tbody>
                     {pageSubmissions.map((submission) => {
                       const responseNumber = submissions.length - submissions.findIndex((item) => item.id === submission.id);
-                      const isEditing = editingSubmissionId === submission.id;
                       return (
-                        <Fragment key={submission.id}>
-                          <tr>
+                          <tr key={submission.id}>
                             <td className="response-number-cell">{String(responseNumber).padStart(2, "0")}</td>
                             <td className="date-cell">{friendlyDate(submission.created_at)}</td>
                             {form.fields.map((field) => <td className="response-answer-cell" key={field.id}>{formatFieldAnswer(field, submission.data)}</td>)}
                             <td>
                               <div className="response-row-actions">
-                              {isEditing ? (
-                                <>
-                                  <button className="button button-secondary" disabled={savingEdit} onClick={() => { setEditingSubmissionId(null); setLocalError(""); }}>Cancel</button>
-                                  <button className="button button-primary" disabled={savingEdit} onClick={() => void saveEditedResponse(submission.id)}>{savingEdit ? "Saving…" : "Save"}</button>
-                                </>
-                              ) : (
                                 <>
                                   <button className="text-button" onClick={() => startEditing(submission)}><Pencil size={14} /> Edit</button>
                                   {canDelete && <button className="text-button user-delete-action" onClick={() => onDeleteResponse(submission)}><Trash2 size={14} /> Delete</button>}
                                 </>
-                              )}
                               </div>
                             </td>
                           </tr>
-                          {isEditing && <tr className="response-edit-row"><td colSpan={form.fields.length + 3}><div className="submission-edit-fields response-edit-fields">
-                            {form.fields.map((field) => field.type === "age" ? (
-                              <label className="preview-field" key={field.id}>
-                                <span className="preview-label">{field.label || "Age"}</span>
-                                <output className="calculated-age">{calculateAge(field.calculatedFrom ? editValues[field.calculatedFrom] : undefined)}</output>
-                              </label>
-                            ) : field.type === "checkbox" ? (
-                              <CheckboxQuestion key={field.id} field={field} value={editValues[field.id]} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} onChange={(selection) => setEditValues((current) => ({ ...current, [field.id]: selection }))} />
-                            ) : (
-                              <label className="preview-field" key={field.id}>
-                                <span className="preview-label">{field.label}{field.required && <span className="required-star"> *</span>}</span>
-                                {field.type === "textarea" ? (
-                                  <textarea required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} rows={3} />
-                                ) : field.type === "select" ? (
-                                  <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))}>
-                                    <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
-                                  </select>
-                                ) : (
-                                  <input type={field.type === "india-mobile" ? "tel" : field.type} inputMode={field.type === "india-mobile" ? "tel" : undefined} pattern={field.type === "india-mobile" ? indiaMobilePattern : undefined} maxLength={field.type === "india-mobile" ? 10 : undefined} title={field.type === "india-mobile" ? "Enter exactly 10 digits starting with 6–9." : undefined} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "india-mobile" ? "9876543210" : undefined} />
-                                )}
-                              </label>
-                            ))}
-                            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
-                          </div></td></tr>}
-                        </Fragment>
                       );
                     })}
                     {!pageSubmissions.length && <tr><td className="response-filter-empty" colSpan={form.fields.length + 3}>No responses match this filter.</td></tr>}
@@ -1875,6 +1847,46 @@ function FormWorkspace({
             </>
           ) : <div className="empty-state responses-empty"><div className="empty-icon"><BarChart3 size={24} /></div><h3>No responses yet</h3><p>Once this form is submitted, responses will appear here.</p><button className="button button-primary" onClick={() => setActiveTab("fill")}><ArrowRight size={16} /> Fill out form</button></div>}
         </section>
+      )}
+      {activeTab === "responses" && editingSubmission && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeResponseEditor(); }}>
+          <section className="builder-modal response-editor-modal" role="dialog" aria-modal="true" aria-labelledby="response-editor-title">
+            <header className="modal-header">
+              <div><span className="eyebrow">FORM RESPONSE</span><h2 id="response-editor-title">Edit response</h2></div>
+              <button className="icon-button" type="button" onClick={closeResponseEditor} aria-label="Close response editor" disabled={savingEdit}><X size={20} /></button>
+            </header>
+            <form onSubmit={(event) => { event.preventDefault(); void saveEditedResponse(editingSubmission.id); }}>
+              <div className="builder-scroll response-editor-fields">
+                {form.fields.map((field) => field.type === "age" ? (
+                  <label className="preview-field" key={field.id}>
+                    <span className="preview-label">{field.label || "Age"}</span>
+                    <output className="calculated-age">{calculateAge(field.calculatedFrom ? editValues[field.calculatedFrom] : undefined)}</output>
+                  </label>
+                ) : field.type === "checkbox" ? (
+                  <CheckboxQuestion key={field.id} field={field} value={editValues[field.id]} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} onChange={(selection) => setEditValues((current) => ({ ...current, [field.id]: selection }))} />
+                ) : (
+                  <label className="preview-field" key={field.id}>
+                    <span className="preview-label">{field.label}{field.required && <span className="required-star"> *</span>}</span>
+                    {field.type === "textarea" ? (
+                      <textarea required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} rows={3} />
+                    ) : field.type === "select" ? (
+                      <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                        <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
+                      </select>
+                    ) : (
+                      <input type={field.type === "india-mobile" ? "tel" : field.type} inputMode={field.type === "india-mobile" ? "tel" : undefined} pattern={field.type === "india-mobile" ? indiaMobilePattern : undefined} maxLength={field.type === "india-mobile" ? 10 : undefined} title={field.type === "india-mobile" ? "Enter exactly 10 digits starting with 6–9." : undefined} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "india-mobile" ? "9876543210" : undefined} />
+                    )}
+                  </label>
+                ))}
+                {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+              </div>
+              <footer className="builder-footer">
+                <button className="button button-secondary" type="button" onClick={closeResponseEditor} disabled={savingEdit}>Cancel</button>
+                <button className="button button-primary" type="submit" disabled={savingEdit}>{savingEdit ? "Saving…" : "Save response"}{!savingEdit && <Check size={16} />}</button>
+              </footer>
+            </form>
+          </section>
+        </div>
       )}
     </>
   );
