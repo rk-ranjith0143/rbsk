@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   LogOut,
   Pencil,
+  Phone,
   Plus,
   Search,
   ShieldCheck,
@@ -31,7 +32,7 @@ import { isSupabaseConfigured, supabase } from "./supabase";
 import type { Json } from "./database.types";
 
 type Role = "admin" | "user";
-type FieldType = "text" | "textarea" | "number" | "date" | "select" | "checkbox" | "age";
+type FieldType = "text" | "textarea" | "number" | "date" | "select" | "checkbox" | "age" | "india-mobile";
 
 type FormField = {
   id: string;
@@ -82,6 +83,7 @@ type Profile = {
 
 const fieldTypes: { value: FieldType; label: string; icon: typeof Type }[] = [
   { value: "text", label: "Short answer", icon: Type },
+  { value: "india-mobile", label: "India mobile number", icon: Phone },
   { value: "textarea", label: "Long answer", icon: Text },
   { value: "number", label: "Number", icon: Hash },
   { value: "date", label: "Date", icon: Clock3 },
@@ -224,6 +226,12 @@ function isMissingAnswer(field: FormField, value: FieldAnswer | undefined) {
     ? getCheckboxSelections(value).length === 0
     : value === undefined || value === "";
 }
+
+function isValidIndiaMobile(value: unknown) {
+  return typeof value === "string" && /^[6-9]\d{9}$/.test(value);
+}
+
+const indiaMobilePattern = "[6-9][0-9]{9}";
 
 function formatAnswer(field: FormField, value: Json | undefined) {
   if (field.type === "checkbox") return getCheckboxSelections(value).join(", ") || "—";
@@ -1234,6 +1242,15 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
       return;
     }
     if (fields.some((field) =>
+      field.type === "india-mobile" &&
+      typeof field.defaultValue === "string" &&
+      field.defaultValue !== "" &&
+      !isValidIndiaMobile(field.defaultValue)
+    )) {
+      setLocalError("Enter a valid Indian mobile number for each default answer.");
+      return;
+    }
+    if (fields.some((field) =>
       field.type === "age" &&
       !fields.some((source) => source.id === field.calculatedFrom && source.type === "date")
     )) {
@@ -1407,7 +1424,7 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                           updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
                         }} placeholder="None" /></label>
                       ) : field.type !== "select" && field.type !== "age" ? (
-                        field.type !== "checkbox" && <label className="options-input">Default answer<input type={field.type} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
+                        field.type !== "checkbox" && <label className="options-input">Default answer<input type={field.type === "india-mobile" ? "tel" : field.type} inputMode={field.type === "india-mobile" ? "tel" : undefined} pattern={field.type === "india-mobile" ? indiaMobilePattern : undefined} maxLength={field.type === "india-mobile" ? 10 : undefined} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
                           const defaultValue = event.target.value || undefined;
                           updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
                         }} /></label>
@@ -1639,6 +1656,16 @@ function FormWorkspace({
       setLocalError(`“${missing.label}” is required.`);
       return;
     }
+    const invalidMobile = form.fields.find((field) =>
+      field.type === "india-mobile" &&
+      !field.defaultLocked &&
+      !isMissingAnswer(field, values[field.id]) &&
+      !isValidIndiaMobile(values[field.id])
+    );
+    if (invalidMobile) {
+      setLocalError(`“${invalidMobile.label}” must be a valid Indian mobile number.`);
+      return;
+    }
     setLocalError("");
     setSubmitting(true);
     const result = await onSubmit(form, values);
@@ -1669,6 +1696,16 @@ function FormWorkspace({
     );
     if (missing) {
       setLocalError(`“${missing.label}” is required.`);
+      return;
+    }
+    const invalidMobile = form.fields.find((field) =>
+      field.type === "india-mobile" &&
+      !field.defaultLocked &&
+      !isMissingAnswer(field, editValues[field.id]) &&
+      !isValidIndiaMobile(editValues[field.id])
+    );
+    if (invalidMobile) {
+      setLocalError(`“${invalidMobile.label}” must be a valid Indian mobile number.`);
       return;
     }
 
@@ -1720,7 +1757,7 @@ function FormWorkspace({
                   <option value="">Choose an option</option>{(field.options ?? []).map((option, index) => <option value={option} key={`${option}-${index}`}>{option}</option>)}
                 </select>
               ) : (
-                <input type={field.type} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : "Your answer"} />
+                <input type={field.type === "india-mobile" ? "tel" : field.type} inputMode={field.type === "india-mobile" ? "tel" : undefined} pattern={field.type === "india-mobile" ? indiaMobilePattern : undefined} maxLength={field.type === "india-mobile" ? 10 : undefined} title={field.type === "india-mobile" ? "Enter exactly 10 digits starting with 6–9." : undefined} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : field.type === "india-mobile" ? "9876543210" : "Your answer"} />
               )}
             </label>
           )) : <p className="no-form-questions">This form has no questions yet.</p>}
@@ -1773,7 +1810,7 @@ function FormWorkspace({
                               <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
                             </select>
                           ) : (
-                            <input type={field.type} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} />
+                            <input type={field.type === "india-mobile" ? "tel" : field.type} inputMode={field.type === "india-mobile" ? "tel" : undefined} pattern={field.type === "india-mobile" ? indiaMobilePattern : undefined} maxLength={field.type === "india-mobile" ? 10 : undefined} title={field.type === "india-mobile" ? "Enter exactly 10 digits starting with 6–9." : undefined} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "india-mobile" ? "9876543210" : undefined} />
                           )}
                         </label>
                       ))}
