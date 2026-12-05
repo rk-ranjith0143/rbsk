@@ -2,8 +2,23 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   email text not null,
   role text not null default 'user' check (role in ('admin', 'user')),
+  response_access text not null default 'own' check (response_access in ('all', 'own')),
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists response_access text;
+update public.profiles set response_access = 'own' where response_access is null;
+update public.profiles set response_access = 'all' where role = 'admin';
+alter table public.profiles alter column response_access set default 'own';
+alter table public.profiles alter column response_access set not null;
+do $$
+begin
+  alter table public.profiles drop constraint if exists profiles_response_access_check;
+  alter table public.profiles add constraint profiles_response_access_check
+    check (response_access in ('all', 'own'));
+exception
+  when duplicate_object then null;
+end $$;
 
 create table if not exists public.forms (
   id uuid primary key default gen_random_uuid(),

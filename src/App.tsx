@@ -80,6 +80,7 @@ type Profile = {
   id: string;
   email: string;
   role: Role;
+  response_access: "all" | "own";
   created_at: string;
 };
 
@@ -327,7 +328,7 @@ function App() {
     setError("");
 
     const [profileResult, formResult, submissionResult] = await Promise.all([
-      supabase.from("profiles").select("id,email,role,created_at").eq("id", userId).single(),
+      supabase.from("profiles").select("id,email,role,response_access,created_at").eq("id", userId).single(),
       supabase.from("forms").select("*").order("created_at", { ascending: false }),
       supabase.from("submissions").select("*").order("created_at", { ascending: false }),
     ]);
@@ -372,7 +373,7 @@ function App() {
     setChoiceLists(loadedChoiceLists);
     const { data: userData, error: usersError } = await supabase
       .from("profiles")
-      .select("id,email,role,created_at")
+      .select("id,email,role,response_access,created_at")
       .order("created_at", { ascending: false });
     if (usersError) {
       setError(usersError.message);
@@ -613,10 +614,10 @@ function App() {
     return true;
   }
 
-  async function createUser(email: string, role: Role): Promise<string | null> {
+  async function createUser(email: string, role: Role, responseAccess: "all" | "own"): Promise<string | null> {
     if (!supabase) return "Supabase is not configured.";
     const { error: createError } = await supabase.functions.invoke("admin-create-user", {
-      body: { email, role },
+      body: { email, role, responseAccess },
     });
 
     if (createError) {
@@ -625,7 +626,7 @@ function App() {
     setShowUserCreator(false);
     const { data: userData, error: usersError } = await supabase
       .from("profiles")
-      .select("id,email,role,created_at")
+      .select("id,email,role,response_access,created_at")
       .order("created_at", { ascending: false });
     if (usersError) {
       setError(`Account created, but the users list could not be refreshed: ${usersError.message}`);
@@ -639,7 +640,7 @@ function App() {
   async function manageUser(
     user: Profile,
     action: "update" | "delete" | "reset-password",
-    changes: { email?: string; role?: Role } = {},
+    changes: { email?: string; role?: Role; responseAccess?: "all" | "own" } = {},
   ): Promise<string | null> {
     if (!supabase) return "Supabase is not configured.";
     const { error: manageError } = await supabase.functions.invoke("admin-manage-user", {
@@ -650,8 +651,8 @@ function App() {
     if (action === "delete") {
       setUsers((current) => current.filter(({ id }) => id !== user.id));
       setNotice(`Deleted the account for ${user.email}.`);
-    } else if (action === "update" && changes.email && changes.role) {
-      const updatedProfile = { ...user, email: changes.email, role: changes.role };
+    } else if (action === "update" && changes.email && changes.role && changes.responseAccess) {
+      const updatedProfile = { ...user, email: changes.email, role: changes.role, response_access: changes.responseAccess };
       setUsers((current) => current.map((item) => item.id === user.id ? updatedProfile : item));
       if (profile?.id === user.id) setProfile(updatedProfile);
       setNotice(`Updated the account for ${changes.email}.`);
@@ -861,7 +862,7 @@ function App() {
       {showBuilder && <FormBuilder form={editingForm ?? undefined} choiceLists={choiceLists} onClose={closeFormBuilder} onSave={saveForm} />}
       {showChoiceListBuilder && isAdmin && <ChoiceListBuilder list={editingChoiceList ?? undefined} onClose={closeChoiceListBuilder} onSave={saveChoiceList} />}
       {showUserCreator && isAdmin && <UserCreator onClose={() => setShowUserCreator(false)} onCreate={createUser} />}
-      {editingUser && isAdmin && <UserEditor user={editingUser} currentUserId={profile.id} onClose={() => setEditingUser(null)} onSave={(email, role) => manageUser(editingUser, "update", { email, role })} />}
+      {editingUser && isAdmin && <UserEditor user={editingUser} currentUserId={profile.id} onClose={() => setEditingUser(null)} onSave={(email, role, responseAccess) => manageUser(editingUser, "update", { email, role, responseAccess })} />}
     </div>
   );
 }
@@ -1573,10 +1574,11 @@ function UserEditor({
   user: Profile;
   currentUserId: string;
   onClose: () => void;
-  onSave: (email: string, role: Role) => Promise<string | null>;
+  onSave: (email: string, role: Role, responseAccess: "all" | "own") => Promise<string | null>;
 }) {
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<Role>(user.role);
+  const [responseAccess, setResponseAccess] = useState<"all" | "own">(user.response_access);
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
 
@@ -1584,7 +1586,7 @@ function UserEditor({
     event.preventDefault();
     setLocalError("");
     setSaving(true);
-    const saveError = await onSave(email.trim(), role);
+    const saveError = await onSave(email.trim(), role, responseAccess);
     setSaving(false);
     if (saveError) setLocalError(saveError);
     else onClose();
@@ -1604,6 +1606,10 @@ function UserEditor({
               <option value="user">Team member</option>
               <option value="admin">Administrator</option>
             </select></label>
+            <label className="builder-label">Response access<select value={responseAccess} onChange={(event) => setResponseAccess(event.target.value === "all" ? "all" : "own")}>
+              <option value="all">All responses</option>
+              <option value="own">Own responses only</option>
+            </select></label>
             {user.id === currentUserId && <p className="muted">You cannot change your own administrator role.</p>}
             {localError && <p className="alert alert-error" role="alert">{localError}</p>}
           </div>
@@ -1617,9 +1623,10 @@ function UserEditor({
   );
 }
 
-function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, role: Role) => Promise<string | null> }) {
+function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, role: Role, responseAccess: "all" | "own") => Promise<string | null> }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("user");
+  const [responseAccess, setResponseAccess] = useState<"all" | "own">("own");
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
 
@@ -1627,7 +1634,7 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
     event.preventDefault();
     setLocalError("");
     setSaving(true);
-    const createError = await onCreate(email.trim(), role);
+    const createError = await onCreate(email.trim(), role, responseAccess);
     if (createError) setLocalError(createError);
     setSaving(false);
   }
@@ -1643,9 +1650,13 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
           <div className="builder-scroll">
             <div className="builder-intro"><div className="builder-icon"><UserPlus size={22} /></div><div><strong>Set up a workspace account</strong><span>Choose the access level for this account.</span></div></div>
             <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@company.com" autoComplete="email" required autoFocus /></label>
-            <label className="builder-label">Role<select value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "user")}>
+            <label className="builder-label">Role<select value={role} onChange={(event) => { const nextRole = event.target.value === "admin" ? "admin" : "user"; setRole(nextRole); if (nextRole === "admin") setResponseAccess("all"); }}>
               <option value="user">Team member</option>
               <option value="admin">Administrator</option>
+            </select></label>
+            <label className="builder-label">Response access<select value={responseAccess} onChange={(event) => setResponseAccess(event.target.value === "all" ? "all" : "own")}>
+              <option value="all">All responses</option>
+              <option value="own">Own responses only</option>
             </select></label>
             <p className="muted">The new account uses the configured default password and can sign in immediately. Share it securely.</p>
             {localError && <p className="alert alert-error" role="alert">{localError}</p>}
@@ -1698,15 +1709,20 @@ function FormWorkspace({
   const [responseFilter, setResponseFilter] = useState("");
   const [responsePage, setResponsePage] = useState(1);
   const [responsePageSize, setResponsePageSize] = useState(10);
+  const scopedSubmissions = useMemo(() =>
+    currentUser.response_access === "all"
+      ? submissions
+      : submissions.filter((submission) => submission.submitted_by === currentUser.id),
+  [currentUser.id, currentUser.response_access, submissions]);
   const filteredSubmissions = useMemo(() => {
     const filter = responseFilter.trim().toLowerCase();
-    if (!filter) return submissions;
-    return submissions.filter((submission) =>
+    if (!filter) return scopedSubmissions;
+    return scopedSubmissions.filter((submission) =>
       friendlyDate(submission.created_at).toLowerCase().includes(filter) ||
       responderName(submission, users, currentUser).toLowerCase().includes(filter) ||
       form.fields.some((field) => formatFieldAnswer(field, submission.data).toLowerCase().includes(filter))
     );
-  }, [form.fields, responseFilter, submissions]);
+  }, [form.fields, responseFilter, scopedSubmissions, users, currentUser]);
   const pageCount = Math.max(1, Math.ceil(filteredSubmissions.length / responsePageSize));
   const currentPage = Math.min(responsePage, pageCount);
   const pageSubmissions = filteredSubmissions.slice(
@@ -1839,12 +1855,12 @@ function FormWorkspace({
         </form>
       ) : (
         <section className="responses-panel">
-          <div className="responses-panel-heading"><div><h2>Form responses</h2><p>{submissions.length} {submissions.length === 1 ? "response" : "responses"} collected</p></div><div className="responses-total"><BarChart3 size={18} /><strong>{submissions.length}</strong><span>Total responses</span></div></div>
-          {submissions.length ? (
+          <div className="responses-panel-heading"><div><h2>Form responses</h2><p>{scopedSubmissions.length} {scopedSubmissions.length === 1 ? "response" : "responses"} collected</p></div><div className="responses-heading-actions"><div className="responses-total"><BarChart3 size={18} /><strong>{scopedSubmissions.length}</strong><span>{currentUser.response_access === "own" ? "My responses" : "Total responses"}</span></div></div></div>
+          {scopedSubmissions.length ? (
             <>
               <div className="response-table-toolbar">
                 <label className="response-filter"><Search size={16} /><input aria-label="Filter responses" placeholder="Filter by responder, date, or answer" value={responseFilter} onChange={(event) => { setResponseFilter(event.target.value); setResponsePage(1); }} />{responseFilter && <button className="icon-button" type="button" title="Clear filter" aria-label="Clear filter" onClick={() => { setResponseFilter(""); setResponsePage(1); }}><X size={15} /></button>}</label>
-                <div className="response-toolbar-actions"><span>{filteredSubmissions.length} {filteredSubmissions.length === 1 ? "result" : "results"}</span><button className="button button-secondary" type="button" disabled={!filteredSubmissions.length} onClick={() => exportResponsesAsExcel(form, filteredSubmissions, submissions, users, currentUser)}><Download size={15} /> Export Excel</button></div>
+                <div className="response-toolbar-actions"><span>{filteredSubmissions.length} {filteredSubmissions.length === 1 ? "result" : "results"}</span><button className="button button-secondary" type="button" disabled={!filteredSubmissions.length} onClick={() => exportResponsesAsExcel(form, filteredSubmissions, scopedSubmissions, users, currentUser)}><Download size={15} /> Export Excel</button></div>
               </div>
               <div className="responses-table-wrap response-table-scroll">
                 <table className="responses-table response-data-table">

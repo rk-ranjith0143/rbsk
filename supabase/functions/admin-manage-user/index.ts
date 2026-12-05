@@ -115,11 +115,15 @@ Deno.serve(async (request: Request) => {
 
   const email = typeof body.email === "string" ? body.email.trim() : "";
   const role = body.role;
+  const responseAccess = body.responseAccess;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return respond(400, { error: "Enter a valid email address." });
   }
   if (role !== "admin" && role !== "user") {
     return respond(400, { error: "Choose a valid account role." });
+  }
+  if (responseAccess !== "all" && responseAccess !== "own") {
+    return respond(400, { error: "Choose a valid response access level." });
   }
   if (userId === caller.id && role !== "admin") {
     return respond(400, { error: "You cannot remove your own administrator role." });
@@ -149,7 +153,7 @@ Deno.serve(async (request: Request) => {
 
   const { error: profileUpdateError } = await adminClient
     .from("profiles")
-    .update({ email, role })
+    .update({ email, role, response_access: responseAccess })
     .eq("id", userId)
     .select("id")
     .single();

@@ -78,11 +78,15 @@ Deno.serve(async (request: Request) => {
 
   const email = typeof body.email === "string" ? body.email.trim() : "";
   const role = body.role === undefined ? "user" : body.role;
+  const responseAccess = body.responseAccess === undefined ? "own" : body.responseAccess;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return respond(400, { error: "Enter a valid email address." });
   }
   if (role !== "admin" && role !== "user") {
     return respond(400, { error: "Choose a valid account role." });
+  }
+  if (responseAccess !== "all" && responseAccess !== "own") {
+    return respond(400, { error: "Choose a valid response access level." });
   }
   const defaultPassword = Deno.env.get("DEFAULT_USER_PASSWORD");
   if (!defaultPassword || defaultPassword.length < 8) {
@@ -104,7 +108,7 @@ Deno.serve(async (request: Request) => {
 
   const { error: roleError } = await adminClient
     .from("profiles")
-    .update({ role })
+    .update({ role, response_access: responseAccess })
     .eq("id", data.user.id)
     .select("id")
     .single();
