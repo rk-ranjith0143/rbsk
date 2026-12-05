@@ -31,7 +31,7 @@ import { isSupabaseConfigured, supabase } from "./supabase";
 import type { Json } from "./database.types";
 
 type Role = "admin" | "user";
-type FieldType = "text" | "textarea" | "number" | "date" | "select" | "checkbox";
+type FieldType = "text" | "textarea" | "number" | "date" | "select" | "checkbox" | "age";
 
 type FormField = {
   id: string;
@@ -39,6 +39,7 @@ type FormField = {
   type: FieldType;
   required: boolean;
   options?: string[];
+  calculatedFrom?: string;
   defaultValue?: string | boolean | string[];
   defaultLocked?: boolean;
 };
@@ -84,6 +85,7 @@ const fieldTypes: { value: FieldType; label: string; icon: typeof Type }[] = [
   { value: "textarea", label: "Long answer", icon: Text },
   { value: "number", label: "Number", icon: Hash },
   { value: "date", label: "Date", icon: Clock3 },
+  { value: "age", label: "Age (calculated)", icon: Clock3 },
   { value: "select", label: "Dropdown", icon: ChevronDown },
   { value: "checkbox", label: "Checkbox", icon: CheckSquare },
 ];
@@ -106,12 +108,15 @@ function isFormField(value: unknown): value is FormField {
     (typeof field.defaultValue === "string" &&
       Array.isArray(field.options) &&
       field.options.includes(field.defaultValue));
+  const calculatedFromIsValid =
+    field.calculatedFrom === undefined || typeof field.calculatedFrom === "string";
   return (
     typeof field.id === "string" &&
     typeof field.label === "string" &&
     fieldTypes.some(({ value: type }) => type === field.type) &&
     typeof field.required === "boolean" &&
     (field.defaultLocked === undefined || typeof field.defaultLocked === "boolean") &&
+    calculatedFromIsValid &&
     optionsAreValid &&
     defaultValueIsValid &&
     selectDefaultIsValid
@@ -137,6 +142,55 @@ function friendlyDate(value: string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
 }
 
+function dateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function calculateAge(value: unknown, now = new Date()) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "—";
+  const [birthYear, birthMonth, birthDay] = value.split("-").map(Number);
+  const birth = new Date(birthYear, birthMonth - 1, birthDay);
+  if (
+    birth.getFullYear() !== birthYear ||
+    birth.getMonth() !== birthMonth - 1 ||
+    birth.getDate() !== birthDay
+  ) return "—";
+
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (birth > today) return "—";
+
+  const addMonthsClamped = (date: Date, amount: number) => {
+    const absoluteMonth = date.getFullYear() * 12 + date.getMonth() + amount;
+    const year = Math.floor(absoluteMonth / 12);
+    const month = absoluteMonth % 12;
+    const day = Math.min(date.getDate(), new Date(year, month + 1, 0).getDate());
+    return new Date(year, month, day);
+  };
+  let years = today.getFullYear() - birth.getFullYear();
+  if (addMonthsClamped(birth, years * 12) > today) years -= 1;
+  let months = 0;
+  while (months < 11 && addMonthsClamped(birth, years * 12 + months + 1) <= today) {
+    months += 1;
+  }
+  const completedMonths = addMonthsClamped(birth, years * 12 + months);
+  const days = Math.round(
+    (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) -
+      Date.UTC(completedMonths.getFullYear(), completedMonths.getMonth(), completedMonths.getDate())) /
+      86_400_000,
+  );
+  return `${years} ${years === 1 ? "Year" : "Years"} ${months} ${months === 1 ? "Month" : "Months"} ${days} ${days === 1 ? "day" : "days"}`;
+}
+
+function formatFieldAnswer(field: FormField, answers: Record<string, Json>) {
+  if (field.type === "age") {
+    return calculateAge(field.calculatedFrom ? answers[field.calculatedFrom] : undefined);
+  }
+  return formatAnswer(field, answers[field.id]);
+}
+
 async function getFunctionErrorMessage(error: { message: string }) {
   if (error instanceof FunctionsHttpError && error.context instanceof Response) {
     const body: unknown = await error.context.clone().json().catch(() => null);
@@ -149,7 +203,7 @@ async function getFunctionErrorMessage(error: { message: string }) {
 
 function getDefaultAnswers(fields: FormField[]) {
   return fields.reduce<Record<string, FieldAnswer>>((answers, field) => {
-    if (field.defaultValue !== undefined) answers[field.id] = field.defaultValue;
+    if (field.type !== "age" && field.defaultValue !== undefined) answers[field.id] = field.defaultValue;
     return answers;
   }, {});
 }
@@ -165,6 +219,7 @@ function getPastedChoices(value: string) {
 }
 
 function isMissingAnswer(field: FormField, value: FieldAnswer | undefined) {
+  if (field.type === "age") return false;
   return field.type === "checkbox"
     ? getCheckboxSelections(value).length === 0
     : value === undefined || value === "";
@@ -860,7 +915,7 @@ function Dashboard({
                   return (
                     <tr key={submission.id}>
                       <td><span className="table-form-icon"><FileText size={16} /></span><strong>{form.title}</strong></td>
-                      <td>{form.fields.slice(0, 1).map((field) => formatAnswer(field, submission.data[field.id]))}</td>
+                      <td>{form.fields.slice(0, 1).map((field) => formatFieldAnswer(field, submission.data))}</td>
                       <td className="date-cell">{friendlyDate(submission.created_at)}</td>
                       <td><button className="icon-button" aria-label={`View responses for ${form.title}`} onClick={() => onSelectTab(form)}><ArrowRight size={16} /></button></td>
                     </tr>
@@ -1071,9 +1126,10 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
       ...current,
       {
         id: crypto.randomUUID(),
-        label: option?.label ?? "Question",
+        label: type === "age" ? "Age" : option?.label ?? "Question",
         type,
         required: false,
+        ...(type === "age" ? { calculatedFrom: current.find((field) => field.type === "date")?.id ?? "" } : {}),
         ...(type === "select" || type === "checkbox" ? { options: ["Option 1", "Option 2"] } : {}),
       },
     ]);
@@ -1169,6 +1225,13 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
       return;
     }
     if (fields.some((field) =>
+      field.type === "age" &&
+      !fields.some((source) => source.id === field.calculatedFrom && source.type === "date")
+    )) {
+      setLocalError("Choose a date question for every calculated age field.");
+      return;
+    }
+    if (fields.some((field) =>
       (field.type === "checkbox" || field.type === "select") &&
       (!field.options?.length || field.options.some((option) => !option.trim()))
     )) {
@@ -1208,6 +1271,8 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                           updateField(field.id, {
                             type,
                             options: type === "select" || type === "checkbox" ? ["Option 1", "Option 2"] : undefined,
+                            calculatedFrom: type === "age" ? fields.find((item) => item.type === "date")?.id ?? "" : undefined,
+                            required: type === "age" ? false : field.required,
                             defaultValue: undefined,
                             defaultLocked: false,
                           });
@@ -1216,6 +1281,19 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                         </select>
                         <button className="icon-button field-remove" type="button" onClick={() => setFields((current) => current.filter((item) => item.id !== field.id))} aria-label={`Remove question ${index + 1}`}><Trash2 size={16} /></button>
                       </div>
+                        {field.type === "age" && (
+                          <>
+                            <label className="options-input">Calculate age from
+                              <select value={field.calculatedFrom ?? ""} onChange={(event) => updateField(field.id, { calculatedFrom: event.target.value })}>
+                                <option value="">Choose a date question</option>
+                                {fields.filter((item) => item.type === "date").map((dateField) => (
+                                  <option key={dateField.id} value={dateField.id}>{dateField.label || "Untitled date question"}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <span className="choice-list-note">This value is calculated from the selected date and cannot be entered by respondents.</span>
+                          </>
+                        )}
                       {(field.type === "select" || field.type === "checkbox") && choiceLists.length > 0 && (
                         <label className="options-input">Copy choices from a saved list
                           <select defaultValue="" onChange={(event) => {
@@ -1319,17 +1397,19 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                           const defaultValue = event.target.value || undefined;
                           updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
                         }} placeholder="None" /></label>
-                      ) : field.type !== "select" ? (
+                      ) : field.type !== "select" && field.type !== "age" ? (
                         field.type !== "checkbox" && <label className="options-input">Default answer<input type={field.type} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
                           const defaultValue = event.target.value || undefined;
                           updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
                         }} /></label>
                       ) : null}
-                      <label className="required-toggle" title="Respondents cannot change this answer when locked.">
-                        <input type="checkbox" checked={field.defaultLocked ?? false} disabled={field.defaultValue === undefined} onChange={(event) => updateField(field.id, { defaultLocked: event.target.checked })} />
-                        <span>Lock default answer</span>
-                      </label>
-                      <label className="required-toggle"><input type="checkbox" checked={field.required} onChange={(event) => updateField(field.id, { required: event.target.checked })} /><span>Required</span></label>
+                      {field.type !== "age" && <>
+                        <label className="required-toggle" title="Respondents cannot change this answer when locked.">
+                          <input type="checkbox" checked={field.defaultLocked ?? false} disabled={field.defaultValue === undefined} onChange={(event) => updateField(field.id, { defaultLocked: event.target.checked })} />
+                          <span>Lock default answer</span>
+                        </label>
+                        <label className="required-toggle"><input type="checkbox" checked={field.required} onChange={(event) => updateField(field.id, { required: event.target.checked })} /><span>Required</span></label>
+                      </>}
                     </div>
                   </div>
                 ))}
@@ -1561,7 +1641,7 @@ function FormWorkspace({
     setEditingSubmissionId(submission.id);
     setEditValues(
       Object.fromEntries(
-        form.fields.map((field) => [
+        form.fields.filter((field) => field.type !== "age").map((field) => [
           field.id,
           field.defaultLocked && field.defaultValue !== undefined
             ? field.defaultValue
@@ -1608,7 +1688,12 @@ function FormWorkspace({
       {activeTab === "fill" ? (
         <form className="form-preview" onSubmit={handleSubmit}>
           <div className="preview-heading"><div className="preview-mark"><ClipboardList size={19} /></div><div><h2>{form.title}</h2><p>{form.description || "Fill in the details below."}</p></div></div>
-          {form.fields.length ? form.fields.map((field) => field.type === "checkbox" ? (
+          {form.fields.length ? form.fields.map((field) => field.type === "age" ? (
+            <label className="preview-field" key={field.id}>
+              <span className="preview-label">{field.label || "Age"}</span>
+              <output className="calculated-age">{calculateAge(field.calculatedFrom ? values[field.calculatedFrom] : undefined)}</output>
+            </label>
+          ) : field.type === "checkbox" ? (
             <CheckboxQuestion
               key={field.id}
               field={field}
@@ -1626,7 +1711,7 @@ function FormWorkspace({
                   <option value="">Choose an option</option>{(field.options ?? []).map((option, index) => <option value={option} key={`${option}-${index}`}>{option}</option>)}
                 </select>
               ) : (
-                <input type={field.type} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : "Your answer"} />
+                <input type={field.type} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : "Your answer"} />
               )}
             </label>
           )) : <p className="no-form-questions">This form has no questions yet.</p>}
@@ -1656,7 +1741,12 @@ function FormWorkspace({
                   </div>
                   {editingSubmissionId === submission.id ? (
                     <div className="submission-edit-fields">
-                      {form.fields.map((field) => field.type === "checkbox" ? (
+                      {form.fields.map((field) => field.type === "age" ? (
+                        <label className="preview-field" key={field.id}>
+                          <span className="preview-label">{field.label || "Age"}</span>
+                          <output className="calculated-age">{calculateAge(field.calculatedFrom ? editValues[field.calculatedFrom] : undefined)}</output>
+                        </label>
+                      ) : field.type === "checkbox" ? (
                         <CheckboxQuestion
                           key={field.id}
                           field={field}
@@ -1674,7 +1764,7 @@ function FormWorkspace({
                               <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
                             </select>
                           ) : (
-                            <input type={field.type} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} />
+                            <input type={field.type} max={field.type === "date" && form.fields.some((item) => item.type === "age" && item.calculatedFrom === field.id) ? dateInputValue(new Date()) : undefined} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} />
                           )}
                         </label>
                       ))}
@@ -1682,7 +1772,7 @@ function FormWorkspace({
                     </div>
                   ) : (
                     <div className="submission-answers">
-                      {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{formatAnswer(field, submission.data[field.id])}</strong></div>)}
+                      {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{formatFieldAnswer(field, submission.data)}</strong></div>)}
                     </div>
                   )}
                 </article>

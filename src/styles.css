@@ -154,6 +154,7 @@ h1, h2, h3, p { margin-top: 0; }
 .preview-label { font-size: 11px; font-weight: 600; }
 .required-star { color: #d56f75; }
 .preview-field input:not([type="checkbox"]), .preview-field textarea, .preview-field select, .builder-label input, .builder-label textarea, .builder-label select, .field-config select, .options-input input, .options-input textarea, .options-input select { width: 100%; padding: 10px 11px; border: 1px solid #e5e7ec; border-radius: 7px; outline: 0; color: #434957; background: #fff; font-size: 11px; transition: .15s ease; }
+.calculated-age { display: block; min-height: 36px; padding: 10px 11px; border: 1px solid #e5e7ec; border-radius: 7px; color: #626978; background: #f8f8fb; font-size: 11px; }
 .preview-field input:focus, .preview-field textarea:focus, .preview-field select:focus, .builder-label input:focus, .builder-label textarea:focus, .builder-label select:focus, .field-config select:focus, .options-input input:focus, .options-input textarea:focus, .options-input select:focus { border-color: #b5a7ed; box-shadow: 0 0 0 3px #7256d915; }
 .preview-field input::placeholder, .preview-field textarea::placeholder, .builder-label input::placeholder, .builder-label textarea::placeholder, .options-input input::placeholder, .options-input textarea::placeholder { color: #b1b5be; }
 .preview-field textarea, .builder-label textarea { resize: vertical; line-height: 1.5; }
