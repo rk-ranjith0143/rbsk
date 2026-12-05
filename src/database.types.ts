@@ -60,6 +60,33 @@ export type Database = {
         };
         Relationships: [];
       };
+      choice_lists: {
+        Row: {
+          id: string;
+          owner_id: string;
+          name: string;
+          options: string[];
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          owner_id?: string;
+          name: string;
+          options: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          owner_id?: string;
+          name?: string;
+          options?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       submissions: {
         Row: {
           id: string;

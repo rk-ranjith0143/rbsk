@@ -15,6 +15,15 @@ create table if not exists public.forms (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.choice_lists (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 100),
+  options text[] not null check (cardinality(options) > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
@@ -62,6 +71,7 @@ $$;
 
 alter table public.profiles enable row level security;
 alter table public.forms enable row level security;
+alter table public.choice_lists enable row level security;
 alter table public.submissions enable row level security;
 
 drop policy if exists "Profiles are visible to self and admins" on public.profiles;
@@ -94,6 +104,27 @@ create policy "Admins delete forms"
   on public.forms for delete to authenticated
   using ((select public.is_admin()));
 
+drop policy if exists "Admins read choice lists" on public.choice_lists;
+drop policy if exists "Admins create choice lists" on public.choice_lists;
+drop policy if exists "Admins update choice lists" on public.choice_lists;
+drop policy if exists "Admins delete choice lists" on public.choice_lists;
+create policy "Admins read choice lists"
+  on public.choice_lists for select to authenticated
+  using ((select public.is_admin()));
+
+create policy "Admins create choice lists"
+  on public.choice_lists for insert to authenticated
+  with check ((select public.is_admin()));
+
+create policy "Admins update choice lists"
+  on public.choice_lists for update to authenticated
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
+
+create policy "Admins delete choice lists"
+  on public.choice_lists for delete to authenticated
+  using ((select public.is_admin()));
+
 drop policy if exists "Owners and admins read form submissions" on public.submissions;
 drop policy if exists "Users submit to their own forms" on public.submissions;
 drop policy if exists "Authenticated users read responses" on public.submissions;
@@ -117,6 +148,7 @@ create policy "Authenticated users update responses"
 
 grant select on public.profiles to authenticated;
 grant select, insert, update, delete on public.forms to authenticated;
+grant select, insert, update, delete on public.choice_lists to authenticated;
 grant select, insert on public.submissions to authenticated;
 revoke update on public.submissions from authenticated;
 grant update (data) on public.submissions to authenticated;

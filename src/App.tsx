@@ -53,6 +53,15 @@ type WorkForm = {
   updated_at: string;
 };
 
+type ChoiceList = {
+  id: string;
+  owner_id: string;
+  name: string;
+  options: string[];
+  created_at: string;
+  updated_at: string;
+};
+
 type Submission = {
   id: string;
   form_id: string;
@@ -185,14 +194,17 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [forms, setForms] = useState<WorkForm[]>([]);
+  const [choiceLists, setChoiceLists] = useState<ChoiceList[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [activePage, setActivePage] = useState<"dashboard" | "form">("dashboard");
+  const [activePage, setActivePage] = useState<"dashboard" | "form" | "choice-lists">("dashboard");
   const [selectedFormId, setSelectedFormId] = useState<string | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
   const [editingForm, setEditingForm] = useState<WorkForm | null>(null);
+  const [showChoiceListBuilder, setShowChoiceListBuilder] = useState(false);
+  const [editingChoiceList, setEditingChoiceList] = useState<ChoiceList | null>(null);
   const [showUserCreator, setShowUserCreator] = useState(false);
   const [activeTab, setActiveTab] = useState<"fill" | "responses">("fill");
   const [search, setSearch] = useState("");
@@ -215,6 +227,20 @@ function App() {
       return;
     }
 
+    let loadedChoiceLists: ChoiceList[] = [];
+    if (profileResult.data.role === "admin") {
+      const { data: choiceListData, error: choiceListError } = await supabase
+        .from("choice_lists")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (choiceListError) {
+        setError(choiceListError.message);
+        setLoading(false);
+        return;
+      }
+      loadedChoiceLists = choiceListData;
+    }
+
     setProfile(profileResult.data);
     setForms(
       formResult.data.map((form) => ({
@@ -231,6 +257,7 @@ function App() {
             : {},
       })),
     );
+    setChoiceLists(loadedChoiceLists);
     setLoading(false);
   }, []);
 
@@ -256,6 +283,7 @@ function App() {
       } else {
         setProfile(null);
         setForms([]);
+        setChoiceLists([]);
         setSubmissions([]);
         setLoading(false);
       }
@@ -335,6 +363,49 @@ function App() {
     setActivePage("form");
     setActiveTab("fill");
     return null;
+  }
+
+  async function saveChoiceList(listId: string | null, name: string, options: string[]): Promise<string | null> {
+    if (!supabase) return "Supabase is not configured.";
+
+    if (listId) {
+      const { data, error: saveError } = await supabase
+        .from("choice_lists")
+        .update({ name, options, updated_at: new Date().toISOString() })
+        .eq("id", listId)
+        .select("*")
+        .single();
+      if (saveError) return saveError.message;
+
+      setChoiceLists((current) => current.map((list) => list.id === listId ? data : list));
+      setNotice("Choice list updated successfully.");
+    } else {
+      const { data, error: saveError } = await supabase
+        .from("choice_lists")
+        .insert({ name, options })
+        .select("*")
+        .single();
+      if (saveError) return saveError.message;
+
+      setChoiceLists((current) => [data, ...current]);
+      setNotice("Choice list created successfully.");
+    }
+
+    setEditingChoiceList(null);
+    setShowChoiceListBuilder(false);
+    return null;
+  }
+
+  async function deleteChoiceList(choiceList: ChoiceList) {
+    if (!supabase || !window.confirm(`Delete "${choiceList.name}"? Forms that copied these choices will not be affected.`)) return;
+    setError("");
+    const { error: deleteError } = await supabase.from("choice_lists").delete().eq("id", choiceList.id);
+    if (deleteError) {
+      setError(deleteError.message);
+      return;
+    }
+    setChoiceLists((current) => current.filter((list) => list.id !== choiceList.id));
+    setNotice("Choice list deleted.");
   }
 
   async function deleteForm(form: WorkForm) {
@@ -499,6 +570,11 @@ function App() {
     setEditingForm(null);
   };
 
+  const closeChoiceListBuilder = () => {
+    setShowChoiceListBuilder(false);
+    setEditingChoiceList(null);
+  };
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -513,6 +589,9 @@ function App() {
         <button className={`nav-item ${activePage === "dashboard" ? "active-sub" : ""}`} onClick={() => { setActivePage("dashboard"); setSelectedFormId(null); }}>
           <FileText size={18} /> My forms <span className="nav-count">{forms.length}</span>
         </button>
+        {isAdmin && <button className={`nav-item ${activePage === "choice-lists" ? "active" : ""}`} onClick={() => { setActivePage("choice-lists"); setSelectedFormId(null); setNotice(""); }}>
+          <CheckSquare size={18} /> Choice lists
+        </button>}
         <div className="sidebar-bottom">
           <div className="sidebar-help"><div className="help-icon"><Sparkles size={16} /></div><strong>Made for your work</strong><span>Build a form that fits the way you work.</span></div>
           <div className="user-card">
@@ -525,7 +604,7 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "form" && selectedForm ? selectedForm.title : "Dashboard"}</strong></div>
+          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "form" && selectedForm ? selectedForm.title : activePage === "choice-lists" ? "Choice lists" : "Dashboard"}</strong></div>
           <div className="topbar-right">
             <span className={`role-pill ${isAdmin ? "admin-pill" : ""}`}>{isAdmin && <ShieldCheck size={13} />}{isAdmin ? "Admin" : "User"}</span>
             <div className="avatar avatar-small">{profile.email.slice(0, 1).toUpperCase()}</div>
@@ -550,6 +629,13 @@ function App() {
               activeTab={activeTab}
               setActiveTab={setActiveTab}
             />
+          ) : activePage === "choice-lists" && isAdmin ? (
+            <ChoiceListsPage
+              lists={choiceLists}
+              onCreate={() => { setEditingChoiceList(null); setShowChoiceListBuilder(true); }}
+              onEdit={(choiceList) => { setEditingChoiceList(choiceList); setShowChoiceListBuilder(true); }}
+              onDelete={deleteChoiceList}
+            />
           ) : (
             <Dashboard
               profile={profile}
@@ -570,7 +656,8 @@ function App() {
         </div>
       </main>
 
-      {showBuilder && <FormBuilder form={editingForm ?? undefined} onClose={closeFormBuilder} onSave={saveForm} />}
+      {showBuilder && <FormBuilder form={editingForm ?? undefined} choiceLists={choiceLists} onClose={closeFormBuilder} onSave={saveForm} />}
+      {showChoiceListBuilder && isAdmin && <ChoiceListBuilder list={editingChoiceList ?? undefined} onClose={closeChoiceListBuilder} onSave={saveChoiceList} />}
       {showUserCreator && isAdmin && <UserCreator onClose={() => setShowUserCreator(false)} onCreate={createUser} />}
     </div>
   );
@@ -698,6 +785,145 @@ function Dashboard({
   );
 }
 
+function ChoiceListsPage({
+  lists,
+  onCreate,
+  onEdit,
+  onDelete,
+}: {
+  lists: ChoiceList[];
+  onCreate: () => void;
+  onEdit: (list: ChoiceList) => void;
+  onDelete: (list: ChoiceList) => void;
+}) {
+  return (
+    <>
+      <section className="welcome-row">
+        <div>
+          <span className="eyebrow">ADMIN TOOLS</span>
+          <h1>Choice lists</h1>
+          <p>Save reusable choices for dropdown and checkbox questions.</p>
+        </div>
+        <button className="button button-primary" onClick={onCreate}><Plus size={17} /> New choice list</button>
+      </section>
+      <section className="section-block">
+        <div className="section-heading">
+          <div><h2>Saved lists</h2><p>Select a list while building a form to copy its choices.</p></div>
+        </div>
+        {lists.length ? (
+          <div className="forms-grid">
+            {lists.map((list, index) => (
+              <article className="form-card" key={list.id}>
+                <div className="form-card-top">
+                  <div className={`form-icon form-icon-${index % 4}`}><CheckSquare size={20} /></div>
+                  <span className="choice-list-count">{list.options.length} {list.options.length === 1 ? "choice" : "choices"}</span>
+                </div>
+                <h3 className="choice-list-title">{list.name}</h3>
+                <div className="choice-list-values">{list.options.map((option, optionIndex) => <span key={`${option}-${optionIndex}`}>{option}</span>)}</div>
+                <div className="form-card-actions">
+                  <button className="text-button" onClick={() => onEdit(list)}><Pencil size={14} /> Edit list</button>
+                  <button className="text-button choice-list-delete" onClick={() => void onDelete(list)}><Trash2 size={14} /> Delete</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state">
+            <div className="empty-icon"><CheckSquare size={24} /></div>
+            <h3>No saved lists yet</h3>
+            <p>Create a list of choices to reuse in dropdown and checkbox questions.</p>
+            <button className="button button-primary" onClick={onCreate}><Plus size={17} /> Create a choice list</button>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function ChoiceListBuilder({
+  list,
+  onClose,
+  onSave,
+}: {
+  list?: ChoiceList;
+  onClose: () => void;
+  onSave: (listId: string | null, name: string, options: string[]) => Promise<string | null>;
+}) {
+  const [name, setName] = useState(() => list?.name ?? "");
+  const [options, setOptions] = useState<string[]>(() => list?.options ?? [""]);
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedOptions = options.map((option) => option.trim());
+    if (!name.trim()) {
+      setLocalError("Give your choice list a name.");
+      return;
+    }
+    if (!trimmedOptions.length || trimmedOptions.some((option) => !option)) {
+      setLocalError("Every choice needs a label.");
+      return;
+    }
+    if (new Set(trimmedOptions).size !== trimmedOptions.length) {
+      setLocalError("Choices in a list must be unique.");
+      return;
+    }
+
+    setLocalError("");
+    setSaving(true);
+    const saveError = await onSave(list?.id ?? null, name.trim(), trimmedOptions);
+    if (saveError) setLocalError(saveError);
+    setSaving(false);
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section className="builder-modal" role="dialog" aria-modal="true" aria-labelledby="choice-list-title">
+        <header className="modal-header">
+          <div><span className="eyebrow">ADMIN TOOLS</span><h2 id="choice-list-title">{list ? "Edit choice list" : "Create a choice list"}</h2></div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Close choice list editor" disabled={saving}><X size={20} /></button>
+        </header>
+        <form onSubmit={handleSubmit}>
+          <div className="builder-scroll">
+            <div className="builder-intro"><div className="builder-icon"><CheckSquare size={22} /></div><div><strong>Reusable choices</strong><span>Saved lists can be copied into dropdown and checkbox questions.</span></div></div>
+            <label className="builder-label">List name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Departments" maxLength={100} required autoFocus /></label>
+            <div className="options-input choices-editor">
+              <span>Choices</span>
+              <div className="choice-list">
+                {options.map((option, index) => (
+                  <div className="choice-row" key={index}>
+                    <input
+                      aria-label={`Choice ${index + 1}`}
+                      value={option}
+                      onChange={(event) => setOptions((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))}
+                      placeholder={`Choice ${index + 1}`}
+                      maxLength={120}
+                      required
+                    />
+                    <button className="icon-button" type="button" onClick={() => setOptions((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove choice ${index + 1}`}>
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button className="button button-secondary choice-add" type="button" onClick={() => setOptions((current) => [...current, ""])}>
+                <Plus size={14} /> Add choice
+              </button>
+              <span className="choice-list-note">Forms copy these choices when you select this list. Changes here won’t update existing forms.</span>
+            </div>
+            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+          </div>
+          <footer className="builder-footer">
+            <button className="button button-secondary" type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : list ? "Save changes" : "Create list"}{!saving && <ArrowRight size={16} />}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
 function StatCard({ icon, label, value, detail, color }: { icon: React.ReactNode; label: string; value: number; detail: string; color: string }) {
   return (
     <article className="stat-card">
@@ -709,7 +935,7 @@ function StatCard({ icon, label, value, detail, color }: { icon: React.ReactNode
   );
 }
 
-function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () => void; onSave: (formId: string | null, title: string, description: string, fields: FormField[]) => Promise<string | null> }) {
+function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; choiceLists: ChoiceList[]; onClose: () => void; onSave: (formId: string | null, title: string, description: string, fields: FormField[]) => Promise<string | null> }) {
   const [title, setTitle] = useState(() => form?.title ?? "");
   const [description, setDescription] = useState(() => form?.description ?? "");
   const [fields, setFields] = useState<FormField[]>(() => form?.fields ?? [
@@ -850,6 +1076,24 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
                         </select>
                         <button className="icon-button field-remove" type="button" onClick={() => setFields((current) => current.filter((item) => item.id !== field.id))} aria-label={`Remove question ${index + 1}`}><Trash2 size={16} /></button>
                       </div>
+                      {(field.type === "select" || field.type === "checkbox") && choiceLists.length > 0 && (
+                        <label className="options-input">Copy choices from a saved list
+                          <select defaultValue="" onChange={(event) => {
+                            const choiceList = choiceLists.find((list) => list.id === event.target.value);
+                            if (choiceList) {
+                              updateField(field.id, {
+                                options: [...choiceList.options],
+                                defaultValue: undefined,
+                                defaultLocked: false,
+                              });
+                            }
+                          }}>
+                            <option value="">Select a list to copy</option>
+                            {choiceLists.map((choiceList) => <option value={choiceList.id} key={choiceList.id}>{choiceList.name}</option>)}
+                          </select>
+                          <span className="choice-list-note">Choices are copied; later list edits won’t change this form.</span>
+                        </label>
+                      )}
                       {field.type === "select" && <>
                         <label className="options-input">Default answer<select value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
                           const defaultValue = event.target.value || undefined;
