@@ -14,6 +14,7 @@ import {
   Hash,
   LayoutDashboard,
   LogOut,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
@@ -46,6 +47,7 @@ type WorkForm = {
   description: string;
   fields: FormField[];
   created_at: string;
+  updated_at: string;
 };
 
 type Submission = {
@@ -121,6 +123,7 @@ function App() {
   const [activePage, setActivePage] = useState<"dashboard" | "form">("dashboard");
   const [selectedFormId, setSelectedFormId] = useState<string | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingForm, setEditingForm] = useState<WorkForm | null>(null);
   const [showUserCreator, setShowUserCreator] = useState(false);
   const [activeTab, setActiveTab] = useState<"fill" | "responses">("fill");
   const [search, setSearch] = useState("");
@@ -221,8 +224,31 @@ function App() {
     if (signOutError) setError(signOutError.message);
   }
 
-  async function saveForm(title: string, description: string, fields: FormField[]): Promise<string | null> {
+  async function saveForm(formId: string | null, title: string, description: string, fields: FormField[]): Promise<string | null> {
     if (!supabase) return "Supabase is not configured.";
+
+    if (formId) {
+      const { data, error: saveError } = await supabase
+        .from("forms")
+        .update({
+          title,
+          description,
+          fields: fields as unknown as Json,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", formId)
+        .select("*")
+        .single();
+
+      if (saveError) return saveError.message;
+
+      setForms((current) => current.map((form) => form.id === formId ? { ...data, fields } : form));
+      setEditingForm(null);
+      setShowBuilder(false);
+      setNotice("Form updated successfully.");
+      return null;
+    }
+
     const { data, error: saveError } = await supabase
       .from("forms")
       .insert({ title, description, fields: fields as unknown as Json })
@@ -234,6 +260,7 @@ function App() {
     }
 
     setForms((current) => [{ ...data, fields }, ...current]);
+    setEditingForm(null);
     setShowBuilder(false);
     setSelectedFormId(data.id);
     setActivePage("form");
@@ -393,6 +420,16 @@ function App() {
     setNotice("");
   };
 
+  const openFormEditor = (form: WorkForm) => {
+    setEditingForm(form);
+    setShowBuilder(true);
+  };
+
+  const closeFormBuilder = () => {
+    setShowBuilder(false);
+    setEditingForm(null);
+  };
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -432,10 +469,11 @@ function App() {
 
           {activePage === "form" && selectedForm ? (
             <FormWorkspace
-              key={selectedForm.id}
+              key={`${selectedForm.id}-${selectedForm.updated_at}`}
               form={selectedForm}
               submissions={submissions.filter((submission) => submission.form_id === selectedForm.id)}
               canDelete={isAdmin}
+              onEdit={() => openFormEditor(selectedForm)}
               onBack={() => { setActivePage("dashboard"); setSelectedFormId(null); }}
               onSubmit={submitResponse}
               onUpdateResponse={updateResponse}
@@ -451,9 +489,10 @@ function App() {
               submissions={submissions}
               search={search}
               setSearch={setSearch}
-              onCreate={() => setShowBuilder(true)}
+              onCreate={() => { setEditingForm(null); setShowBuilder(true); }}
               onAddUser={() => setShowUserCreator(true)}
               onOpen={openForm}
+              onEdit={openFormEditor}
               onDelete={deleteForm}
               onSelectTab={(form) => { openForm(form); setActiveTab("responses"); }}
               isAdmin={isAdmin}
@@ -462,7 +501,7 @@ function App() {
         </div>
       </main>
 
-      {showBuilder && <FormBuilder onClose={() => setShowBuilder(false)} onSave={saveForm} />}
+      {showBuilder && <FormBuilder form={editingForm ?? undefined} onClose={closeFormBuilder} onSave={saveForm} />}
       {showUserCreator && isAdmin && <UserCreator onClose={() => setShowUserCreator(false)} onCreate={createUser} />}
     </div>
   );
@@ -478,6 +517,7 @@ function Dashboard({
   onCreate,
   onAddUser,
   onOpen,
+  onEdit,
   onDelete,
   onSelectTab,
   isAdmin,
@@ -491,6 +531,7 @@ function Dashboard({
   onCreate: () => void;
   onAddUser: () => void;
   onOpen: (form: WorkForm) => void;
+  onEdit: (form: WorkForm) => void;
   onDelete: (form: WorkForm) => void;
   onSelectTab: (form: WorkForm) => void;
   isAdmin: boolean;
@@ -541,6 +582,7 @@ function Dashboard({
                   </div>
                   <div className="form-card-actions">
                     <button className="text-button" onClick={() => onOpen(form)}>Open form <ArrowRight size={15} /></button>
+                    {isAdmin && <button className="text-button" onClick={() => onEdit(form)}><Pencil size={14} /> Edit</button>}
                     <button className="text-button muted-action" onClick={() => onSelectTab(form)}>Responses</button>
                   </div>
                 </article>
@@ -598,10 +640,10 @@ function StatCard({ icon, label, value, detail, color }: { icon: React.ReactNode
   );
 }
 
-function FormBuilder({ onClose, onSave }: { onClose: () => void; onSave: (title: string, description: string, fields: FormField[]) => Promise<string | null> }) {
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [fields, setFields] = useState<FormField[]>(() => [
+function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () => void; onSave: (formId: string | null, title: string, description: string, fields: FormField[]) => Promise<string | null> }) {
+  const [title, setTitle] = useState(() => form?.title ?? "");
+  const [description, setDescription] = useState(() => form?.description ?? "");
+  const [fields, setFields] = useState<FormField[]>(() => form?.fields ?? [
     { id: crypto.randomUUID(), label: "Name", type: "text", required: true },
     { id: crypto.randomUUID(), label: "Department", type: "text", required: false },
     { id: crypto.randomUUID(), label: "Notes", type: "textarea", required: false },
@@ -639,7 +681,7 @@ function FormBuilder({ onClose, onSave }: { onClose: () => void; onSave: (title:
     }
     setLocalError("");
     setSaving(true);
-    const saveError = await onSave(title.trim(), description.trim(), fields);
+    const saveError = await onSave(form?.id ?? null, title.trim(), description.trim(), fields);
     if (saveError) setLocalError(saveError);
     setSaving(false);
   }
@@ -648,12 +690,12 @@ function FormBuilder({ onClose, onSave }: { onClose: () => void; onSave: (title:
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="builder-modal" role="dialog" aria-modal="true" aria-labelledby="builder-title">
         <header className="modal-header">
-          <div><span className="eyebrow">FORM BUILDER</span><h2 id="builder-title">Create a new form</h2></div>
+          <div><span className="eyebrow">FORM BUILDER</span><h2 id="builder-title">{form ? "Edit form" : "Create a new form"}</h2></div>
           <button className="icon-button" onClick={onClose} aria-label="Close form builder"><X size={20} /></button>
         </header>
         <form onSubmit={handleSubmit}>
           <div className="builder-scroll">
-            <div className="builder-intro"><div className="builder-icon"><FilePlus2 size={22} /></div><div><strong>Start with the basics</strong><span>Give your form a name and a few details.</span></div></div>
+            <div className="builder-intro"><div className="builder-icon"><FilePlus2 size={22} /></div><div><strong>{form ? "Update your form" : "Start with the basics"}</strong><span>{form ? "Change the details and questions, then save your updates." : "Give your form a name and a few details."}</span></div></div>
             <label className="builder-label">Form name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Weekly work report" maxLength={100} required autoFocus /></label>
             <label className="builder-label">Description <span className="optional-label">Optional</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What is this form for?" rows={2} maxLength={500} /></label>
             <div className="fields-heading"><div><strong>Questions</strong><span>{fields.length} {fields.length === 1 ? "field" : "fields"}</span></div></div>
@@ -705,7 +747,7 @@ function FormBuilder({ onClose, onSave }: { onClose: () => void; onSave: (title:
           </div>
           <footer className="builder-footer">
             <button className="button button-secondary" type="button" onClick={onClose}>Cancel</button>
-            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Create form"}{!saving && <ArrowRight size={16} />}</button>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : form ? "Save changes" : "Create form"}{!saving && <ArrowRight size={16} />}</button>
           </footer>
         </form>
       </section>
@@ -757,6 +799,7 @@ function FormWorkspace({
   form,
   submissions,
   canDelete,
+  onEdit,
   onBack,
   onSubmit,
   onUpdateResponse,
@@ -767,6 +810,7 @@ function FormWorkspace({
   form: WorkForm;
   submissions: Submission[];
   canDelete: boolean;
+  onEdit: () => void;
   onBack: () => void;
   onSubmit: (form: WorkForm, values: Record<string, Json>) => Promise<boolean>;
   onUpdateResponse: (submissionId: string, values: Record<string, Json>) => Promise<boolean>;
@@ -832,7 +876,10 @@ function FormWorkspace({
       <section className="form-workspace-heading">
         <div className="form-heading-icon"><FileText size={23} /></div>
         <div className="form-heading-copy"><span className="eyebrow">YOUR FORM</span><h1>{form.title}</h1><p>{form.description || "No description provided."}</p></div>
-        {canDelete && <button className="button button-danger-outline" onClick={onDelete}><Trash2 size={16} /> Delete</button>}
+        {canDelete && <>
+          <button className="button button-secondary" onClick={onEdit}><Pencil size={16} /> Edit form</button>
+          <button className="button button-danger-outline" onClick={onDelete}><Trash2 size={16} /> Delete</button>
+        </>}
       </section>
       <div className="workspace-tabs" role="tablist">
         <button role="tab" aria-selected={activeTab === "fill"} className={activeTab === "fill" ? "selected" : ""} onClick={() => setActiveTab("fill")}><Text size={16} /> Fill out</button>
