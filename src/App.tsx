@@ -855,8 +855,20 @@ function ChoiceListBuilder({
 }) {
   const [name, setName] = useState(() => list?.name ?? "");
   const [options, setOptions] = useState<string[]>(() => list?.options ?? [""]);
+  const [pastedOptions, setPastedOptions] = useState("");
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
+
+  function addPastedOptions() {
+    const choices = getPastedChoices(pastedOptions);
+    if (!choices.length) {
+      setLocalError("Paste at least one choice.");
+      return;
+    }
+    setOptions((current) => [...current.filter((option) => option.trim()), ...choices]);
+    setPastedOptions("");
+    setLocalError("");
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -924,7 +936,12 @@ function ChoiceListBuilder({
               <button className="button button-secondary choice-add" type="button" onClick={() => setOptions((current) => [...current, ""])}>
                 <Plus size={14} /> Add choice
               </button>
-              <span className="choice-list-note">Paste cells copied from Excel into a choice input to add them as separate choices.</span>
+              <div className="options-input choice-paste">
+                <span>Paste multiple choices</span>
+                <textarea value={pastedOptions} onChange={(event) => setPastedOptions(event.target.value)} placeholder="Paste one choice per line" rows={3} />
+                <button className="button button-secondary choice-add" type="button" onClick={addPastedOptions}><Plus size={14} /> Add choices</button>
+              </div>
+              <span className="choice-list-note">Paste one choice per line, then select Add choices.</span>
               <span className="choice-list-note">Forms copy these choices when you select this list. Changes here won’t update existing forms.</span>
             </div>
             {localError && <p className="alert alert-error" role="alert">{localError}</p>}
@@ -958,6 +975,7 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
     { id: crypto.randomUUID(), label: "Department", type: "text", required: false },
     { id: crypto.randomUUID(), label: "Notes", type: "textarea", required: false },
   ]);
+  const [pastedChoices, setPastedChoices] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
 
@@ -1039,6 +1057,19 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
         defaultLocked: nextDefaultValue === undefined ? false : field.defaultLocked,
       };
     }));
+  }
+
+  function addPastedChoices(id: string) {
+    const choices = getPastedChoices(pastedChoices[id] ?? "");
+    if (!choices.length) {
+      setLocalError("Paste at least one choice.");
+      return;
+    }
+    updateField(id, {
+      options: [...(fields.find((field) => field.id === id)?.options ?? []).filter((option) => option.trim()), ...choices],
+    });
+    setPastedChoices((current) => ({ ...current, [id]: "" }));
+    setLocalError("");
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1184,7 +1215,17 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                           <button className="button button-secondary choice-add" type="button" onClick={() => addChoice(field.id)}>
                             <Plus size={14} /> Add choice
                           </button>
-                          <span className="choice-list-note">Paste cells copied from Excel into a choice input to add them as separate choices.</span>
+                          <div className="options-input choice-paste">
+                            <span>Paste multiple choices</span>
+                            <textarea
+                              value={pastedChoices[field.id] ?? ""}
+                              onChange={(event) => setPastedChoices((current) => ({ ...current, [field.id]: event.target.value }))}
+                              placeholder="Paste one choice per line"
+                              rows={3}
+                            />
+                            <button className="button button-secondary choice-add" type="button" onClick={() => addPastedChoices(field.id)}><Plus size={14} /> Add choices</button>
+                          </div>
+                          <span className="choice-list-note">Paste one choice per line, then select Add choices.</span>
                         </div>
                       )}
                       {field.type === "textarea" ? (
