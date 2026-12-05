@@ -23,6 +23,7 @@ import {
   Trash2,
   Type,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./supabase";
@@ -74,6 +75,7 @@ type Profile = {
   id: string;
   email: string;
   role: Role;
+  created_at: string;
 };
 
 const fieldTypes: { value: FieldType; label: string; icon: typeof Type }[] = [
@@ -197,13 +199,14 @@ function CheckboxQuestion({
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [users, setUsers] = useState<Profile[]>([]);
   const [forms, setForms] = useState<WorkForm[]>([]);
   const [choiceLists, setChoiceLists] = useState<ChoiceList[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [activePage, setActivePage] = useState<"dashboard" | "form" | "choice-lists">("dashboard");
+  const [activePage, setActivePage] = useState<"dashboard" | "form" | "choice-lists" | "users">("dashboard");
   const [selectedFormId, setSelectedFormId] = useState<string | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
   const [editingForm, setEditingForm] = useState<WorkForm | null>(null);
@@ -219,7 +222,7 @@ function App() {
     setError("");
 
     const [profileResult, formResult, submissionResult] = await Promise.all([
-      supabase.from("profiles").select("id,email,role").eq("id", userId).single(),
+      supabase.from("profiles").select("id,email,role,created_at").eq("id", userId).single(),
       supabase.from("forms").select("*").order("created_at", { ascending: false }),
       supabase.from("submissions").select("*").order("created_at", { ascending: false }),
     ]);
@@ -262,6 +265,20 @@ function App() {
       })),
     );
     setChoiceLists(loadedChoiceLists);
+    if (profileResult.data.role === "admin") {
+      const { data: userData, error: usersError } = await supabase
+        .from("profiles")
+        .select("id,email,role,created_at")
+        .order("created_at", { ascending: false });
+      if (usersError) {
+        setError(usersError.message);
+        setLoading(false);
+        return;
+      }
+      setUsers(userData);
+    } else {
+      setUsers([]);
+    }
     setLoading(false);
   }, []);
 
@@ -286,6 +303,7 @@ function App() {
         window.setTimeout(() => void loadWorkspace(nextSession.user.id), 0);
       } else {
         setProfile(null);
+        setUsers([]);
         setForms([]);
         setChoiceLists([]);
         setSubmissions([]);
@@ -473,10 +491,10 @@ function App() {
     return true;
   }
 
-  async function createUser(email: string, password: string): Promise<string | null> {
+  async function createUser(email: string, password: string, role: Role): Promise<string | null> {
     if (!supabase) return "Supabase is not configured.";
     const { error: createError } = await supabase.functions.invoke("admin-create-user", {
-      body: { email, password },
+      body: { email, password, role },
     });
 
     if (createError) {
@@ -489,7 +507,16 @@ function App() {
       return createError.message;
     }
     setShowUserCreator(false);
-    setNotice(`Account created for ${email}. Share the password securely.`);
+    const { data: userData, error: usersError } = await supabase
+      .from("profiles")
+      .select("id,email,role,created_at")
+      .order("created_at", { ascending: false });
+    if (usersError) {
+      setError(`Account created, but the users list could not be refreshed: ${usersError.message}`);
+    } else {
+      setUsers(userData);
+    }
+    setNotice(`Account created for ${email} as ${role === "admin" ? "an administrator" : "a team member"}. Share the password securely.`);
     return null;
   }
 
@@ -593,6 +620,9 @@ function App() {
         <button className={`nav-item ${activePage === "dashboard" ? "active-sub" : ""}`} onClick={() => { setActivePage("dashboard"); setSelectedFormId(null); }}>
           <FileText size={18} /> My forms <span className="nav-count">{forms.length}</span>
         </button>
+        {isAdmin && <button className={`nav-item ${activePage === "users" ? "active" : ""}`} onClick={() => { setActivePage("users"); setSelectedFormId(null); setNotice(""); }}>
+          <Users size={18} /> Created users <span className="nav-count">{users.length}</span>
+        </button>}
         {isAdmin && <button className={`nav-item ${activePage === "choice-lists" ? "active" : ""}`} onClick={() => { setActivePage("choice-lists"); setSelectedFormId(null); setNotice(""); }}>
           <CheckSquare size={18} /> Choice lists
         </button>}
@@ -608,7 +638,7 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "form" && selectedForm ? selectedForm.title : activePage === "choice-lists" ? "Choice lists" : "Dashboard"}</strong></div>
+          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "form" && selectedForm ? selectedForm.title : activePage === "choice-lists" ? "Choice lists" : activePage === "users" ? "Created users" : "Dashboard"}</strong></div>
           <div className="topbar-right">
             <span className={`role-pill ${isAdmin ? "admin-pill" : ""}`}>{isAdmin && <ShieldCheck size={13} />}{isAdmin ? "Admin" : "User"}</span>
             <div className="avatar avatar-small">{profile.email.slice(0, 1).toUpperCase()}</div>
@@ -640,6 +670,8 @@ function App() {
               onEdit={(choiceList) => { setEditingChoiceList(choiceList); setShowChoiceListBuilder(true); }}
               onDelete={deleteChoiceList}
             />
+          ) : activePage === "users" && isAdmin ? (
+            <UsersPage users={users} onCreate={() => setShowUserCreator(true)} />
           ) : (
             <Dashboard
               profile={profile}
@@ -1267,9 +1299,53 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
   );
 }
 
-function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, password: string) => Promise<string | null> }) {
+function UsersPage({ users, onCreate }: { users: Profile[]; onCreate: () => void }) {
+  return (
+    <>
+      <section className="welcome-row">
+        <div>
+          <span className="eyebrow">USER MANAGEMENT</span>
+          <h1>Created users</h1>
+          <p>View the accounts in your workspace and their assigned roles.</p>
+        </div>
+        <button className="button button-primary" onClick={onCreate}><UserPlus size={17} /> Create user</button>
+      </section>
+      <section className="section-block">
+        <div className="section-heading">
+          <div><h2>All users</h2><p>{users.length} {users.length === 1 ? "account" : "accounts"} in this workspace.</p></div>
+        </div>
+        {users.length ? (
+          <div className="responses-table-wrap">
+            <table className="responses-table users-table">
+              <thead><tr><th>EMAIL</th><th>ROLE</th><th>CREATED</th></tr></thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.id}>
+                    <td>{user.email}</td>
+                    <td><span className={`role-pill ${user.role === "admin" ? "admin-pill" : ""}`}>{user.role === "admin" ? "Administrator" : "Team member"}</span></td>
+                    <td className="date-cell">{friendlyDate(user.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty-state">
+            <div className="empty-icon"><Users size={24} /></div>
+            <h3>No users found</h3>
+            <p>Create an account to invite someone to this workspace.</p>
+            <button className="button button-primary" onClick={onCreate}><UserPlus size={17} /> Create the first user</button>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (email: string, password: string, role: Role) => Promise<string | null> }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState<Role>("user");
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
 
@@ -1277,7 +1353,7 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
     event.preventDefault();
     setLocalError("");
     setSaving(true);
-    const createError = await onCreate(email.trim(), password);
+    const createError = await onCreate(email.trim(), password, role);
     if (createError) setLocalError(createError);
     setSaving(false);
   }
@@ -1291,9 +1367,13 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
         </header>
         <form onSubmit={handleSubmit}>
           <div className="builder-scroll">
-            <div className="builder-intro"><div className="builder-icon"><UserPlus size={22} /></div><div><strong>Set up a team member</strong><span>New accounts are created with the regular user role.</span></div></div>
+            <div className="builder-intro"><div className="builder-icon"><UserPlus size={22} /></div><div><strong>Set up a workspace account</strong><span>Choose the access level for this account.</span></div></div>
             <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@company.com" autoComplete="email" required autoFocus /></label>
             <label className="builder-label">Initial password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} required /></label>
+            <label className="builder-label">Role<select value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "user")}>
+              <option value="user">Team member</option>
+              <option value="admin">Administrator</option>
+            </select></label>
             <p className="muted">The user can sign in with this password immediately and won’t be forced to change it. Share it securely.</p>
             {localError && <p className="alert alert-error" role="alert">{localError}</p>}
           </div>

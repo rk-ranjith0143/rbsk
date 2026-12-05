@@ -121,6 +121,8 @@ h1, h2, h3, p { margin-top: 0; }
 .responses-table td { min-width: 120px; padding: 11px 15px; border-bottom: 1px solid #f0f1f4; color: #727987; font-size: 10px; }
 .responses-table tr:last-child td { border-bottom: 0; }
 .responses-table td:first-child { display: flex; align-items: center; gap: 9px; min-width: 180px; }
+.users-table td:first-child { display: table-cell; min-width: 180px; color: #4c5260; }
+.users-table .role-pill { white-space: nowrap; }
 .responses-table td:first-child strong { overflow: hidden; max-width: 210px; color: #4c5260; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .table-form-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; color: #7258d3; background: #f1eeff; }
 .responses-table td.date-cell { white-space: nowrap; color: #9298a4; }
@@ -147,8 +149,8 @@ h1, h2, h3, p { margin-top: 0; }
 .preview-field { display: flex; flex-direction: column; gap: 8px; margin: 18px 0; color: #4d5361; }
 .preview-label { font-size: 11px; font-weight: 600; }
 .required-star { color: #d56f75; }
-.preview-field input:not([type="checkbox"]), .preview-field textarea, .preview-field select, .builder-label input, .builder-label textarea, .field-config select, .options-input input, .options-input textarea, .options-input select { width: 100%; padding: 10px 11px; border: 1px solid #e5e7ec; border-radius: 7px; outline: 0; color: #434957; background: #fff; font-size: 11px; transition: .15s ease; }
-.preview-field input:focus, .preview-field textarea:focus, .preview-field select:focus, .builder-label input:focus, .builder-label textarea:focus, .field-config select:focus, .options-input input:focus, .options-input textarea:focus, .options-input select:focus { border-color: #b5a7ed; box-shadow: 0 0 0 3px #7256d915; }
+.preview-field input:not([type="checkbox"]), .preview-field textarea, .preview-field select, .builder-label input, .builder-label textarea, .builder-label select, .field-config select, .options-input input, .options-input textarea, .options-input select { width: 100%; padding: 10px 11px; border: 1px solid #e5e7ec; border-radius: 7px; outline: 0; color: #434957; background: #fff; font-size: 11px; transition: .15s ease; }
+.preview-field input:focus, .preview-field textarea:focus, .preview-field select:focus, .builder-label input:focus, .builder-label textarea:focus, .builder-label select:focus, .field-config select:focus, .options-input input:focus, .options-input textarea:focus, .options-input select:focus { border-color: #b5a7ed; box-shadow: 0 0 0 3px #7256d915; }
 .preview-field input::placeholder, .preview-field textarea::placeholder, .builder-label input::placeholder, .builder-label textarea::placeholder, .options-input input::placeholder, .options-input textarea::placeholder { color: #b1b5be; }
 .preview-field textarea, .builder-label textarea { resize: vertical; line-height: 1.5; }
 .checkbox-answer { display: inline-flex; align-items: center; gap: 7px; color: #676e7c; font-size: 11px; }

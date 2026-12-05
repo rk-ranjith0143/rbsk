@@ -5,6 +5,10 @@ const allowedOrigins = new Set([
   "http://localhost:5173",
 ]);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 Deno.serve(async (request: Request) => {
   const origin = request.headers.get("Origin");
   if (origin && !allowedOrigins.has(origin)) {
@@ -62,20 +66,27 @@ Deno.serve(async (request: Request) => {
     return respond(403, { error: "Only administrators can create user accounts." });
   }
 
-  let input: { email?: unknown; password?: unknown };
+  let body: unknown;
   try {
-    input = await request.json();
+    body = await request.json();
   } catch {
     return respond(400, { error: "Request body must be valid JSON." });
   }
+  if (!isRecord(body)) {
+    return respond(400, { error: "Request body must be a JSON object." });
+  }
 
-  const email = typeof input.email === "string" ? input.email.trim() : "";
-  const password = typeof input.password === "string" ? input.password : "";
+  const email = typeof body.email === "string" ? body.email.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const role = body.role === undefined ? "user" : body.role;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return respond(400, { error: "Enter a valid email address." });
   }
   if (password.length < 8) {
     return respond(400, { error: "Password must be at least 8 characters." });
+  }
+  if (role !== "admin" && role !== "user") {
+    return respond(400, { error: "Choose a valid account role." });
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
@@ -89,6 +100,21 @@ Deno.serve(async (request: Request) => {
 
   if (createError) {
     return respond(400, { error: createError.message });
+  }
+
+  const { error: roleError } = await adminClient
+    .from("profiles")
+    .update({ role })
+    .eq("id", data.user.id)
+    .select("id")
+    .single();
+
+  if (roleError) {
+    const { error: cleanupError } = await adminClient.auth.admin.deleteUser(data.user.id);
+    const message = cleanupError
+      ? `The account was created, but its role could not be assigned (${roleError.message}) and cleanup failed (${cleanupError.message}).`
+      : `The account could not be assigned the selected role and was removed: ${roleError.message}`;
+    return respond(500, { error: message });
   }
 
   return respond(200, { id: data.user.id, email: data.user.email ?? email });
