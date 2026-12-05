@@ -147,6 +147,10 @@ function getCheckboxSelections(value: unknown): string[] {
   return [];
 }
 
+function getPastedChoices(value: string) {
+  return value.split(/[\t\r\n]+/).map((option) => option.trim()).filter(Boolean);
+}
+
 function isMissingAnswer(field: FormField, value: FieldAnswer | undefined) {
   return field.type === "checkbox"
     ? getCheckboxSelections(value).length === 0
@@ -897,6 +901,16 @@ function ChoiceListBuilder({
                       aria-label={`Choice ${index + 1}`}
                       value={option}
                       onChange={(event) => setOptions((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))}
+                      onPaste={(event) => {
+                        const pastedChoices = getPastedChoices(event.clipboardData.getData("text"));
+                        if (pastedChoices.length < 2) return;
+                        event.preventDefault();
+                        setOptions((current) => [
+                          ...current.slice(0, index),
+                          ...pastedChoices,
+                          ...current.slice(index + 1),
+                        ]);
+                      }}
                       placeholder={`Choice ${index + 1}`}
                       maxLength={120}
                       required
@@ -910,6 +924,7 @@ function ChoiceListBuilder({
               <button className="button button-secondary choice-add" type="button" onClick={() => setOptions((current) => [...current, ""])}>
                 <Plus size={14} /> Add choice
               </button>
+              <span className="choice-list-note">Paste cells copied from Excel into a choice input to add them as separate choices.</span>
               <span className="choice-list-note">Forms copy these choices when you select this list. Changes here won’t update existing forms.</span>
             </div>
             {localError && <p className="alert alert-error" role="alert">{localError}</p>}
@@ -970,18 +985,22 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
       : field));
   }
 
-  function updateChoice(id: string, index: number, value: string) {
+  function updateChoices(id: string, index: number, replacements: string[]) {
     setFields((current) => current.map((field) => {
       if (field.id !== id) return field;
       const previousOptions = field.options ?? [];
       const previousChoice = previousOptions[index];
-      const options = previousOptions.map((option, optionIndex) => optionIndex === index ? value : option);
+      const options = [
+        ...previousOptions.slice(0, index),
+        ...replacements,
+        ...previousOptions.slice(index + 1),
+      ];
       const defaultValue = field.type === "checkbox"
         ? getCheckboxSelections(field.defaultValue)
-            .map((option) => option === previousChoice ? value : option)
+            .map((option) => option === previousChoice ? replacements[0] : option)
             .filter((option) => option && options.includes(option))
         : typeof field.defaultValue === "string" && field.defaultValue === previousChoice
-          ? value || undefined
+          ? replacements[0] || undefined
           : field.defaultValue;
       const nextDefaultValue = Array.isArray(defaultValue)
         ? defaultValue.length ? defaultValue : undefined
@@ -995,6 +1014,10 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
         defaultLocked: nextDefaultValue === undefined ? false : field.defaultLocked,
       };
     }));
+  }
+
+  function updateChoice(id: string, index: number, value: string) {
+    updateChoices(id, index, [value]);
   }
 
   function removeChoice(id: string, index: number) {
@@ -1138,6 +1161,12 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                                   aria-label={`Choice ${optionIndex + 1} for question ${index + 1}`}
                                   value={option}
                                   onChange={(event) => updateChoice(field.id, optionIndex, event.target.value)}
+                                  onPaste={(event) => {
+                                    const pastedChoices = getPastedChoices(event.clipboardData.getData("text"));
+                                    if (pastedChoices.length < 2) return;
+                                    event.preventDefault();
+                                    updateChoices(field.id, optionIndex, pastedChoices);
+                                  }}
                                   placeholder={`Choice ${optionIndex + 1}`}
                                   required
                                 />
@@ -1155,6 +1184,7 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
                           <button className="button button-secondary choice-add" type="button" onClick={() => addChoice(field.id)}>
                             <Plus size={14} /> Add choice
                           </button>
+                          <span className="choice-list-note">Paste cells copied from Excel into a choice input to add them as separate choices.</span>
                         </div>
                       )}
                       {field.type === "textarea" ? (
