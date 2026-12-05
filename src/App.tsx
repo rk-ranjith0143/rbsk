@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { FunctionsHttpError, type Session } from "@supabase/supabase-js";
+import * as XLSX from "xlsx";
 import {
   ArrowLeft,
   ArrowRight,
@@ -240,38 +241,25 @@ function formatAnswer(field: FormField, value: Json | undefined) {
 }
 
 function exportResponsesAsExcel(form: WorkForm, submissions: Submission[], allSubmissions: Submission[]) {
-  const escapeXml = (value: string) => value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
   const headers = ["Response", "Submitted", ...form.fields.map((field) => field.label || "Untitled question")];
   const rows = submissions.map((submission) => [
     String(allSubmissions.length - allSubmissions.findIndex((item) => item.id === submission.id)).padStart(2, "0"),
     friendlyDate(submission.created_at),
     ...form.fields.map((field) => formatFieldAnswer(field, submission.data)),
   ]);
-  const worksheetRows = [headers, ...rows].map((row) =>
-    `<Row>${row.map((cell) => `<Cell><Data ss:Type="String">${escapeXml(String(cell))}</Data></Cell>`).join("")}</Row>`,
-  ).join("");
-  const workbook = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-<Worksheet ss:Name="Responses"><Table>${worksheetRows}</Table></Worksheet>
-</Workbook>`;
-  const blob = new Blob([workbook], { type: "application/vnd.ms-excel;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  worksheet["!cols"] = headers.map((header, columnIndex) => {
+    const values = [header, ...rows.map((row) => String(row[columnIndex] ?? ""))];
+    const maxLength = Math.min(50, Math.max(...values.map((value) => value.length)));
+    return { wch: maxLength + 2 };
+  });
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Responses");
   const filename = (form.title || "form-responses")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "form-responses";
-  link.href = url;
-  link.download = `${filename}-responses.xls`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  XLSX.writeFile(workbook, `${filename}-responses.xlsx`, { compression: true });
 }
 
 function CheckboxQuestion({
