@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ClipboardList,
   Clock3,
+  Download,
   FilePlus2,
   FileText,
   Hash,
@@ -236,6 +237,41 @@ const indiaMobilePattern = "[6-9][0-9]{9}";
 function formatAnswer(field: FormField, value: Json | undefined) {
   if (field.type === "checkbox") return getCheckboxSelections(value).join(", ") || "—";
   return String(value ?? "—") || "—";
+}
+
+function exportResponsesAsExcel(form: WorkForm, submissions: Submission[], allSubmissions: Submission[]) {
+  const escapeXml = (value: string) => value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+  const headers = ["Response", "Submitted", ...form.fields.map((field) => field.label || "Untitled question")];
+  const rows = submissions.map((submission) => [
+    String(allSubmissions.length - allSubmissions.findIndex((item) => item.id === submission.id)).padStart(2, "0"),
+    friendlyDate(submission.created_at),
+    ...form.fields.map((field) => formatFieldAnswer(field, submission.data)),
+  ]);
+  const worksheetRows = [headers, ...rows].map((row) =>
+    `<Row>${row.map((cell) => `<Cell><Data ss:Type="String">${escapeXml(String(cell))}</Data></Cell>`).join("")}</Row>`,
+  ).join("");
+  const workbook = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Worksheet ss:Name="Responses"><Table>${worksheetRows}</Table></Worksheet>
+</Workbook>`;
+  const blob = new Blob([workbook], { type: "application/vnd.ms-excel;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const filename = (form.title || "form-responses")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "form-responses";
+  link.href = url;
+  link.download = `${filename}-responses.xls`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 function CheckboxQuestion({
@@ -1811,7 +1847,7 @@ function FormWorkspace({
             <>
               <div className="response-table-toolbar">
                 <label className="response-filter"><Search size={16} /><input aria-label="Filter responses" placeholder="Filter by date or answer" value={responseFilter} onChange={(event) => { setResponseFilter(event.target.value); setResponsePage(1); }} />{responseFilter && <button className="icon-button" type="button" title="Clear filter" aria-label="Clear filter" onClick={() => { setResponseFilter(""); setResponsePage(1); }}><X size={15} /></button>}</label>
-                <span>{filteredSubmissions.length} {filteredSubmissions.length === 1 ? "result" : "results"}</span>
+                <div className="response-toolbar-actions"><span>{filteredSubmissions.length} {filteredSubmissions.length === 1 ? "result" : "results"}</span><button className="button button-secondary" type="button" disabled={!filteredSubmissions.length} onClick={() => exportResponsesAsExcel(form, filteredSubmissions, submissions)}><Download size={15} /> Export Excel</button></div>
               </div>
               <div className="responses-table-wrap response-table-scroll">
                 <table className="responses-table response-data-table">
