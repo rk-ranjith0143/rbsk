@@ -370,20 +370,16 @@ function App() {
       })),
     );
     setChoiceLists(loadedChoiceLists);
-    if (profileResult.data.role === "admin") {
-      const { data: userData, error: usersError } = await supabase
-        .from("profiles")
-        .select("id,email,role,created_at")
-        .order("created_at", { ascending: false });
-      if (usersError) {
-        setError(usersError.message);
-        setLoading(false);
-        return;
-      }
-      setUsers(userData);
-    } else {
-      setUsers([]);
+    const { data: userData, error: usersError } = await supabase
+      .from("profiles")
+      .select("id,email,role,created_at")
+      .order("created_at", { ascending: false });
+    if (usersError) {
+      setError(usersError.message);
+      setLoading(false);
+      return;
     }
+    setUsers(userData);
     setLoading(false);
   }, []);
 

@@ -75,9 +75,10 @@ alter table public.choice_lists enable row level security;
 alter table public.submissions enable row level security;
 
 drop policy if exists "Profiles are visible to self and admins" on public.profiles;
-create policy "Profiles are visible to self and admins"
+drop policy if exists "Authenticated users read profiles" on public.profiles;
+create policy "Authenticated users read profiles"
   on public.profiles for select to authenticated
-  using (id = (select auth.uid()) or (select public.is_admin()));
+  using (true);
 
 drop policy if exists "Users read their forms and admins read all forms" on public.forms;
 drop policy if exists "Users create their own forms" on public.forms;
