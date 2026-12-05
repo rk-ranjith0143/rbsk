@@ -152,6 +152,10 @@ h1, h2, h3, p { margin-top: 0; }
 .preview-field input::placeholder, .preview-field textarea::placeholder, .builder-label input::placeholder, .builder-label textarea::placeholder, .options-input input::placeholder, .options-input textarea::placeholder { color: #b1b5be; }
 .preview-field textarea, .builder-label textarea { resize: vertical; line-height: 1.5; }
 .checkbox-answer { display: inline-flex; align-items: center; gap: 7px; color: #676e7c; font-size: 11px; }
+.checkbox-question { min-width: 0; padding: 0; border: 0; }
+.checkbox-question legend { padding: 0; }
+.checkbox-option-list { display: grid; gap: 7px; }
+.checkbox-option-list label { display: flex; align-items: center; gap: 7px; color: #676e7c; font-size: 11px; font-weight: 400; }
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--purple); }
 .no-form-questions { padding: 17px; border-radius: 8px; color: #9096a3; background: #fafafd; font-size: 11px; text-align: center; }
 .preview-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 16px; margin-top: 20px; border-top: 1px solid #eff0f3; }

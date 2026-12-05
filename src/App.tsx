@@ -37,8 +37,11 @@ type FormField = {
   type: FieldType;
   required: boolean;
   options?: string[];
-  defaultValue?: string | boolean;
+  defaultValue?: string | boolean | string[];
+  defaultLocked?: boolean;
 };
+
+type FieldAnswer = string | boolean | string[];
 
 type WorkForm = {
   id: string;
@@ -79,8 +82,12 @@ function isFormField(value: unknown): value is FormField {
   const defaultValueIsValid =
     field.defaultValue === undefined ||
     (field.type === "checkbox"
-      ? typeof field.defaultValue === "boolean"
+      ? typeof field.defaultValue === "boolean" ||
+        (Array.isArray(field.defaultValue) && field.defaultValue.every((option) => typeof option === "string"))
       : typeof field.defaultValue === "string");
+  const optionsAreValid =
+    field.options === undefined ||
+    (Array.isArray(field.options) && field.options.every((option) => typeof option === "string"));
   const selectDefaultIsValid =
     field.type !== "select" ||
     field.defaultValue === undefined ||
@@ -92,13 +99,26 @@ function isFormField(value: unknown): value is FormField {
     typeof field.label === "string" &&
     fieldTypes.some(({ value: type }) => type === field.type) &&
     typeof field.required === "boolean" &&
+    (field.defaultLocked === undefined || typeof field.defaultLocked === "boolean") &&
+    optionsAreValid &&
     defaultValueIsValid &&
     selectDefaultIsValid
   );
 }
 
 function parseFields(value: Json): FormField[] {
-  return Array.isArray(value) ? value.filter(isFormField) : [];
+  if (!Array.isArray(value)) return [];
+  return value.filter(isFormField).map((field) => {
+    if (field.type !== "checkbox" || (field.options && field.options.length > 0)) return field;
+    return {
+      ...field,
+      options: ["Yes", "No"],
+      defaultValue:
+        typeof field.defaultValue === "boolean"
+          ? [field.defaultValue ? "Yes" : "No"]
+          : field.defaultValue,
+    };
+  });
 }
 
 function friendlyDate(value: string) {
@@ -106,10 +126,59 @@ function friendlyDate(value: string) {
 }
 
 function getDefaultAnswers(fields: FormField[]) {
-  return fields.reduce<Record<string, string | boolean>>((answers, field) => {
+  return fields.reduce<Record<string, FieldAnswer>>((answers, field) => {
     if (field.defaultValue !== undefined) answers[field.id] = field.defaultValue;
     return answers;
   }, {});
+}
+
+function getCheckboxSelections(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((option): option is string => typeof option === "string");
+  if (typeof value === "boolean") return [value ? "Yes" : "No"];
+  return [];
+}
+
+function isMissingAnswer(field: FormField, value: FieldAnswer | undefined) {
+  return field.type === "checkbox"
+    ? getCheckboxSelections(value).length === 0
+    : value === undefined || value === "";
+}
+
+function formatAnswer(field: FormField, value: Json | undefined) {
+  if (field.type === "checkbox") return getCheckboxSelections(value).join(", ") || "—";
+  return String(value ?? "—") || "—";
+}
+
+function CheckboxQuestion({
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  field: FormField;
+  value: FieldAnswer | undefined;
+  disabled: boolean;
+  onChange: (selection: string[]) => void;
+}) {
+  const selected = getCheckboxSelections(value);
+
+  return (
+    <fieldset className="preview-field checkbox-question" disabled={disabled}>
+      <legend className="preview-label">{field.label || "Untitled question"}{field.required && <span className="required-star"> *</span>}</legend>
+      <div className="checkbox-option-list">
+        {(field.options ?? []).map((option, index) => (
+          <label key={`${option}-${index}`}>
+            <input
+              type="checkbox"
+              checked={selected.includes(option)}
+              onChange={() => onChange(selected.includes(option) ? selected.filter((item) => item !== option) : [...selected, option])}
+            />
+            {option}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
 }
 
 function App() {
@@ -614,7 +683,7 @@ function Dashboard({
                   return (
                     <tr key={submission.id}>
                       <td><span className="table-form-icon"><FileText size={16} /></span><strong>{form.title}</strong></td>
-                      <td>{form.fields.slice(0, 1).map((field) => String(submission.data[field.id] ?? "—"))}</td>
+                      <td>{form.fields.slice(0, 1).map((field) => formatAnswer(field, submission.data[field.id]))}</td>
                       <td className="date-cell">{friendlyDate(submission.created_at)}</td>
                       <td><button className="icon-button" aria-label={`View responses for ${form.title}`} onClick={() => onSelectTab(form)}><ArrowRight size={16} /></button></td>
                     </tr>
@@ -660,7 +729,7 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
         label: option?.label ?? "Question",
         type,
         required: false,
-        ...(type === "select" ? { options: ["Option 1", "Option 2"] } : {}),
+        ...(type === "select" || type === "checkbox" ? { options: ["Option 1", "Option 2"] } : {}),
       },
     ]);
   }
@@ -677,6 +746,10 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
     }
     if (fields.some((field) => !field.label.trim())) {
       setLocalError("Every field needs a question label.");
+      return;
+    }
+    if (fields.some((field) => field.type === "checkbox" && !field.options?.length)) {
+      setLocalError("Every checkbox question needs at least one choice.");
       return;
     }
     setLocalError("");
@@ -709,7 +782,12 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
                         <input className="field-question" aria-label={`Question ${index + 1}`} value={field.label} onChange={(event) => updateField(field.id, { label: event.target.value })} placeholder="Write your question" maxLength={120} />
                         <select aria-label={`Type for question ${index + 1}`} value={field.type} onChange={(event) => {
                           const type = event.target.value as FieldType;
-                          updateField(field.id, { type, options: type === "select" ? ["Option 1", "Option 2"] : undefined, defaultValue: undefined });
+                          updateField(field.id, {
+                            type,
+                            options: type === "select" || type === "checkbox" ? ["Option 1", "Option 2"] : undefined,
+                            defaultValue: undefined,
+                            defaultLocked: false,
+                          });
                         }}>
                           {fieldTypes.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
                         </select>
@@ -718,19 +796,66 @@ function FormBuilder({ form, onClose, onSave }: { form?: WorkForm; onClose: () =
                       {field.type === "select" && <>
                         <label className="options-input">Choices, separated by commas<input value={(field.options ?? []).join(", ")} onChange={(event) => {
                           const options = event.target.value.split(",").map((option) => option.trim()).filter(Boolean);
-                          updateField(field.id, { options, defaultValue: typeof field.defaultValue === "string" && options.includes(field.defaultValue) ? field.defaultValue : undefined });
+                          const defaultValue = typeof field.defaultValue === "string" && options.includes(field.defaultValue) ? field.defaultValue : undefined;
+                          updateField(field.id, { options, defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
                         }} placeholder="Option 1, Option 2" /></label>
-                        <label className="options-input">Default answer<select value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => updateField(field.id, { defaultValue: event.target.value || undefined })}>
+                        <label className="options-input">Default answer<select value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
+                          const defaultValue = event.target.value || undefined;
+                          updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
+                        }}>
                           <option value="">No default</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
                         </select></label>
                       </>}
-                      {field.type === "checkbox" ? (
-                        <label className="required-toggle"><input type="checkbox" checked={field.defaultValue === true} onChange={(event) => updateField(field.id, { defaultValue: event.target.checked })} /><span>Checked by default</span></label>
-                      ) : field.type === "textarea" ? (
-                        <label className="options-input">Default answer<textarea rows={2} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => updateField(field.id, { defaultValue: event.target.value || undefined })} placeholder="None" /></label>
+                      {field.type === "checkbox" && <>
+                        <label className="options-input">Choices, separated by commas<input value={(field.options ?? []).join(", ")} onChange={(event) => {
+                          const options = event.target.value.split(",").map((option) => option.trim()).filter(Boolean);
+                          const defaultValue = getCheckboxSelections(field.defaultValue).filter((option) => options.includes(option));
+                          updateField(field.id, {
+                            options,
+                            defaultValue: defaultValue.length ? defaultValue : undefined,
+                            defaultLocked: defaultValue.length ? field.defaultLocked : false,
+                          });
+                        }} placeholder="Option 1, Option 2" /></label>
+                        <div className="options-input">
+                          <span>Default answers</span>
+                          <div className="checkbox-option-list">
+                            {(field.options ?? []).map((option, optionIndex) => (
+                              <label key={`${option}-${optionIndex}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={getCheckboxSelections(field.defaultValue).includes(option)}
+                                  onChange={() => {
+                                    const current = getCheckboxSelections(field.defaultValue);
+                                    const defaultValue = current.includes(option)
+                                      ? current.filter((item) => item !== option)
+                                      : [...current, option];
+                                    updateField(field.id, {
+                                      defaultValue: defaultValue.length ? defaultValue : undefined,
+                                      defaultLocked: defaultValue.length ? field.defaultLocked : false,
+                                    });
+                                  }}
+                                />
+                                {option}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </>}
+                      {field.type === "textarea" ? (
+                        <label className="options-input">Default answer<textarea rows={2} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
+                          const defaultValue = event.target.value || undefined;
+                          updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
+                        }} placeholder="None" /></label>
                       ) : field.type !== "select" ? (
-                        <label className="options-input">Default answer<input type={field.type} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => updateField(field.id, { defaultValue: event.target.value || undefined })} /></label>
+                        field.type !== "checkbox" && <label className="options-input">Default answer<input type={field.type} value={typeof field.defaultValue === "string" ? field.defaultValue : ""} onChange={(event) => {
+                          const defaultValue = event.target.value || undefined;
+                          updateField(field.id, { defaultValue, defaultLocked: defaultValue === undefined ? false : field.defaultLocked });
+                        }} /></label>
                       ) : null}
+                      <label className="required-toggle" title="Respondents cannot change this answer when locked.">
+                        <input type="checkbox" checked={field.defaultLocked ?? false} disabled={field.defaultValue === undefined} onChange={(event) => updateField(field.id, { defaultLocked: event.target.checked })} />
+                        <span>Lock default answer</span>
+                      </label>
                       <label className="required-toggle"><input type="checkbox" checked={field.required} onChange={(event) => updateField(field.id, { required: event.target.checked })} /><span>Required</span></label>
                     </div>
                   </div>
@@ -818,16 +943,16 @@ function FormWorkspace({
   activeTab: "fill" | "responses";
   setActiveTab: (tab: "fill" | "responses") => void;
 }) {
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => getDefaultAnswers(form.fields));
+  const [values, setValues] = useState<Record<string, FieldAnswer>>(() => getDefaultAnswers(form.fields));
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState("");
   const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(null);
-  const [editValues, setEditValues] = useState<Record<string, string | boolean>>({});
+  const [editValues, setEditValues] = useState<Record<string, FieldAnswer>>({});
   const [savingEdit, setSavingEdit] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const missing = form.fields.find((field) => field.required && !values[field.id] && values[field.id] !== false);
+    const missing = form.fields.find((field) => field.required && isMissingAnswer(field, values[field.id]));
     if (missing) {
       setLocalError(`“${missing.label}” is required.`);
       return;
@@ -845,9 +970,11 @@ function FormWorkspace({
       Object.fromEntries(
         form.fields.map((field) => [
           field.id,
-          field.type === "checkbox"
-            ? Boolean(submission.data[field.id])
-            : String(submission.data[field.id] ?? ""),
+          field.defaultLocked && field.defaultValue !== undefined
+            ? field.defaultValue
+            : field.type === "checkbox"
+              ? getCheckboxSelections(submission.data[field.id])
+              : String(submission.data[field.id] ?? ""),
         ]),
       ),
     );
@@ -856,7 +983,7 @@ function FormWorkspace({
 
   async function saveEditedResponse(submissionId: string) {
     const missing = form.fields.find(
-      (field) => field.required && !editValues[field.id] && editValues[field.id] !== false,
+      (field) => field.required && isMissingAnswer(field, editValues[field.id]),
     );
     if (missing) {
       setLocalError(`“${missing.label}” is required.`);
@@ -888,19 +1015,25 @@ function FormWorkspace({
       {activeTab === "fill" ? (
         <form className="form-preview" onSubmit={handleSubmit}>
           <div className="preview-heading"><div className="preview-mark"><ClipboardList size={19} /></div><div><h2>{form.title}</h2><p>{form.description || "Fill in the details below."}</p></div></div>
-          {form.fields.length ? form.fields.map((field) => (
+          {form.fields.length ? form.fields.map((field) => field.type === "checkbox" ? (
+            <CheckboxQuestion
+              key={field.id}
+              field={field}
+              value={values[field.id]}
+              disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)}
+              onChange={(selection) => setValues((current) => ({ ...current, [field.id]: selection }))}
+            />
+          ) : (
             <label className="preview-field" key={field.id}>
               <span className="preview-label">{field.label || "Untitled question"}{field.required && <span className="required-star"> *</span>}</span>
               {field.type === "textarea" ? (
-                <textarea required={field.required} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder="Your answer" rows={3} />
+                <textarea required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder="Your answer" rows={3} />
               ) : field.type === "select" ? (
-                <select required={field.required} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))}>
                   <option value="">Choose an option</option>{(field.options ?? []).map((option, index) => <option value={option} key={`${option}-${index}`}>{option}</option>)}
                 </select>
-              ) : field.type === "checkbox" ? (
-                <span className="checkbox-answer"><input type="checkbox" checked={Boolean(values[field.id])} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.checked }))} /> Yes</span>
               ) : (
-                <input type={field.type} required={field.required} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : "Your answer"} />
+                <input type={field.type} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(values[field.id] ?? "")} onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))} placeholder={field.type === "date" ? undefined : "Your answer"} />
               )}
             </label>
           )) : <p className="no-form-questions">This form has no questions yet.</p>}
@@ -930,19 +1063,25 @@ function FormWorkspace({
                   </div>
                   {editingSubmissionId === submission.id ? (
                     <div className="submission-edit-fields">
-                      {form.fields.map((field) => (
+                      {form.fields.map((field) => field.type === "checkbox" ? (
+                        <CheckboxQuestion
+                          key={field.id}
+                          field={field}
+                          value={editValues[field.id]}
+                          disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)}
+                          onChange={(selection) => setEditValues((current) => ({ ...current, [field.id]: selection }))}
+                        />
+                      ) : (
                         <label className="preview-field" key={field.id}>
                           <span className="preview-label">{field.label}{field.required && <span className="required-star"> *</span>}</span>
                           {field.type === "textarea" ? (
-                            <textarea required={field.required} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} rows={3} />
+                            <textarea required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} rows={3} />
                           ) : field.type === "select" ? (
-                            <select required={field.required} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))}>
+                            <select required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))}>
                               <option value="">Choose an option</option>{(field.options ?? []).map((option, optionIndex) => <option value={option} key={`${option}-${optionIndex}`}>{option}</option>)}
                             </select>
-                          ) : field.type === "checkbox" ? (
-                            <span className="checkbox-answer"><input type="checkbox" checked={Boolean(editValues[field.id])} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.checked }))} /> Yes</span>
                           ) : (
-                            <input type={field.type} required={field.required} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} />
+                            <input type={field.type} required={field.required} disabled={Boolean(field.defaultLocked && field.defaultValue !== undefined)} value={String(editValues[field.id] ?? "")} onChange={(event) => setEditValues((current) => ({ ...current, [field.id]: event.target.value }))} />
                           )}
                         </label>
                       ))}
@@ -950,7 +1089,7 @@ function FormWorkspace({
                     </div>
                   ) : (
                     <div className="submission-answers">
-                      {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{String(submission.data[field.id] ?? (field.type === "checkbox" ? "No" : "—")) || "—"}</strong></div>)}
+                      {form.fields.map((field) => <div className="answer-item" key={field.id}><span>{field.label}</span><strong>{formatAnswer(field, submission.data[field.id])}</strong></div>)}
                     </div>
                   )}
                 </article>
