@@ -12,6 +12,7 @@ import {
   FilePlus2,
   FileText,
   Hash,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Pencil,
@@ -136,6 +137,16 @@ function friendlyDate(value: string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
 }
 
+async function getFunctionErrorMessage(error: { message: string }) {
+  if (error instanceof FunctionsHttpError && error.context instanceof Response) {
+    const body: unknown = await error.context.clone().json().catch(() => null);
+    if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+      return body.error;
+    }
+  }
+  return error.message;
+}
+
 function getDefaultAnswers(fields: FormField[]) {
   return fields.reduce<Record<string, FieldAnswer>>((answers, field) => {
     if (field.defaultValue !== undefined) answers[field.id] = field.defaultValue;
@@ -213,6 +224,8 @@ function App() {
   const [showChoiceListBuilder, setShowChoiceListBuilder] = useState(false);
   const [editingChoiceList, setEditingChoiceList] = useState<ChoiceList | null>(null);
   const [showUserCreator, setShowUserCreator] = useState(false);
+  const [editingUser, setEditingUser] = useState<Profile | null>(null);
+  const [resettingUser, setResettingUser] = useState<Profile | null>(null);
   const [activeTab, setActiveTab] = useState<"fill" | "responses">("fill");
   const [search, setSearch] = useState("");
 
@@ -498,13 +511,7 @@ function App() {
     });
 
     if (createError) {
-      if (createError instanceof FunctionsHttpError && createError.context instanceof Response) {
-        const body: unknown = await createError.context.clone().json().catch(() => null);
-        if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
-          return body.error;
-        }
-      }
-      return createError.message;
+      return await getFunctionErrorMessage(createError);
     }
     setShowUserCreator(false);
     const { data: userData, error: usersError } = await supabase
@@ -518,6 +525,40 @@ function App() {
     }
     setNotice(`Account created for ${email} as ${role === "admin" ? "an administrator" : "a team member"}. Share the password securely.`);
     return null;
+  }
+
+  async function manageUser(
+    user: Profile,
+    action: "update" | "delete" | "reset-password",
+    changes: { email?: string; role?: Role; password?: string } = {},
+  ): Promise<string | null> {
+    if (!supabase) return "Supabase is not configured.";
+    const { error: manageError } = await supabase.functions.invoke("admin-manage-user", {
+      body: { userId: user.id, action, ...changes },
+    });
+    if (manageError) return await getFunctionErrorMessage(manageError);
+
+    if (action === "delete") {
+      setUsers((current) => current.filter(({ id }) => id !== user.id));
+      setNotice(`Deleted the account for ${user.email}.`);
+    } else if (action === "update" && changes.email && changes.role) {
+      const updatedProfile = { ...user, email: changes.email, role: changes.role };
+      setUsers((current) => current.map((item) => item.id === user.id ? updatedProfile : item));
+      if (profile?.id === user.id) setProfile(updatedProfile);
+      setNotice(`Updated the account for ${changes.email}.`);
+    } else {
+      setNotice(`Password reset for ${user.email}.`);
+    }
+    return null;
+  }
+
+  async function deleteUser(user: Profile) {
+    const confirmed = window.confirm(
+      `Delete ${user.email}? This permanently removes their account and may also delete forms and responses associated with it.`,
+    );
+    if (!confirmed) return;
+    const deleteError = await manageUser(user, "delete");
+    if (deleteError) setError(deleteError);
   }
 
   if (!isSupabaseConfigured) {
@@ -671,7 +712,14 @@ function App() {
               onDelete={deleteChoiceList}
             />
           ) : activePage === "users" && isAdmin ? (
-            <UsersPage users={users} onCreate={() => setShowUserCreator(true)} />
+            <UsersPage
+              users={users}
+              currentUserId={profile.id}
+              onCreate={() => setShowUserCreator(true)}
+              onEdit={setEditingUser}
+              onResetPassword={setResettingUser}
+              onDelete={(user) => void deleteUser(user)}
+            />
           ) : (
             <Dashboard
               profile={profile}
@@ -695,6 +743,8 @@ function App() {
       {showBuilder && <FormBuilder form={editingForm ?? undefined} choiceLists={choiceLists} onClose={closeFormBuilder} onSave={saveForm} />}
       {showChoiceListBuilder && isAdmin && <ChoiceListBuilder list={editingChoiceList ?? undefined} onClose={closeChoiceListBuilder} onSave={saveChoiceList} />}
       {showUserCreator && isAdmin && <UserCreator onClose={() => setShowUserCreator(false)} onCreate={createUser} />}
+      {editingUser && isAdmin && <UserEditor user={editingUser} currentUserId={profile.id} onClose={() => setEditingUser(null)} onSave={(email, role) => manageUser(editingUser, "update", { email, role })} />}
+      {resettingUser && isAdmin && <PasswordResetter user={resettingUser} onClose={() => setResettingUser(null)} onReset={(password) => manageUser(resettingUser, "reset-password", { password })} />}
     </div>
   );
 }
@@ -1299,7 +1349,21 @@ function FormBuilder({ form, choiceLists, onClose, onSave }: { form?: WorkForm; 
   );
 }
 
-function UsersPage({ users, onCreate }: { users: Profile[]; onCreate: () => void }) {
+function UsersPage({
+  users,
+  currentUserId,
+  onCreate,
+  onEdit,
+  onResetPassword,
+  onDelete,
+}: {
+  users: Profile[];
+  currentUserId: string;
+  onCreate: () => void;
+  onEdit: (user: Profile) => void;
+  onResetPassword: (user: Profile) => void;
+  onDelete: (user: Profile) => void;
+}) {
   return (
     <>
       <section className="welcome-row">
@@ -1317,13 +1381,20 @@ function UsersPage({ users, onCreate }: { users: Profile[]; onCreate: () => void
         {users.length ? (
           <div className="responses-table-wrap">
             <table className="responses-table users-table">
-              <thead><tr><th>EMAIL</th><th>ROLE</th><th>CREATED</th></tr></thead>
+              <thead><tr><th>EMAIL</th><th>ROLE</th><th>CREATED</th><th>ACTIONS</th></tr></thead>
               <tbody>
                 {users.map((user) => (
                   <tr key={user.id}>
                     <td>{user.email}</td>
                     <td><span className={`role-pill ${user.role === "admin" ? "admin-pill" : ""}`}>{user.role === "admin" ? "Administrator" : "Team member"}</span></td>
                     <td className="date-cell">{friendlyDate(user.created_at)}</td>
+                    <td>
+                      <div className="user-actions">
+                        <button className="text-button" onClick={() => onEdit(user)}><Pencil size={14} /> Edit</button>
+                        <button className="text-button" onClick={() => onResetPassword(user)}><KeyRound size={14} /> Reset password</button>
+                        {user.id !== currentUserId && <button className="text-button user-delete-action" onClick={() => onDelete(user)}><Trash2 size={14} /> Delete</button>}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1339,6 +1410,111 @@ function UsersPage({ users, onCreate }: { users: Profile[]; onCreate: () => void
         )}
       </section>
     </>
+  );
+}
+
+function UserEditor({
+  user,
+  currentUserId,
+  onClose,
+  onSave,
+}: {
+  user: Profile;
+  currentUserId: string;
+  onClose: () => void;
+  onSave: (email: string, role: Role) => Promise<string | null>;
+}) {
+  const [email, setEmail] = useState(user.email);
+  const [role, setRole] = useState<Role>(user.role);
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    setSaving(true);
+    const saveError = await onSave(email.trim(), role);
+    setSaving(false);
+    if (saveError) setLocalError(saveError);
+    else onClose();
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section className="builder-modal user-modal" role="dialog" aria-modal="true" aria-labelledby="user-editor-title">
+        <header className="modal-header">
+          <div><span className="eyebrow">USER MANAGEMENT</span><h2 id="user-editor-title">Edit user</h2></div>
+          <button className="icon-button" onClick={onClose} aria-label="Close user editor" disabled={saving}><X size={20} /></button>
+        </header>
+        <form onSubmit={handleSubmit}>
+          <div className="builder-scroll">
+            <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required autoFocus /></label>
+            <label className="builder-label">Role<select value={role} disabled={user.id === currentUserId} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "user")}>
+              <option value="user">Team member</option>
+              <option value="admin">Administrator</option>
+            </select></label>
+            {user.id === currentUserId && <p className="muted">You cannot change your own administrator role.</p>}
+            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+          </div>
+          <footer className="builder-footer">
+            <button className="button button-secondary" type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save changes"}{!saving && <ArrowRight size={16} />}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function PasswordResetter({
+  user,
+  onClose,
+  onReset,
+}: {
+  user: Profile;
+  onClose: () => void;
+  onReset: (password: string) => Promise<string | null>;
+}) {
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    if (password !== confirmPassword) {
+      setLocalError("Passwords do not match.");
+      return;
+    }
+    setSaving(true);
+    const resetError = await onReset(password);
+    setSaving(false);
+    if (resetError) setLocalError(resetError);
+    else onClose();
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section className="builder-modal user-modal" role="dialog" aria-modal="true" aria-labelledby="password-reset-title">
+        <header className="modal-header">
+          <div><span className="eyebrow">USER MANAGEMENT</span><h2 id="password-reset-title">Reset password</h2></div>
+          <button className="icon-button" onClick={onClose} aria-label="Close password reset" disabled={saving}><X size={20} /></button>
+        </header>
+        <form onSubmit={handleSubmit}>
+          <div className="builder-scroll">
+            <p className="muted">Set a new password for <strong>{user.email}</strong>. They can sign in with it immediately.</p>
+            <label className="builder-label">New password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={8} required autoFocus /></label>
+            <label className="builder-label">Confirm new password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>
+            {localError && <p className="alert alert-error" role="alert">{localError}</p>}
+          </div>
+          <footer className="builder-footer">
+            <button className="button button-secondary" type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Resetting…" : "Reset password"}{!saving && <ArrowRight size={16} />}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
   );
 }
 
