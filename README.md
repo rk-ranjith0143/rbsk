@@ -14,6 +14,8 @@ A forms and submissions dashboard hosted on GitHub Pages, with Supabase providin
    npm run dev
    ```
 
+To apply schema changes to an existing project, rerun `supabase/schema.sql` in the Supabase SQL Editor. Admins can delete individual responses; the database policy enforces that permission.
+
 Public account creation is disabled. To create the first administrator, add a user in Supabase **Authentication → Users**, then run this in the SQL Editor using that account's email:
 
 ```sql

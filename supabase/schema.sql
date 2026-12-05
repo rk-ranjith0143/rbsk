@@ -130,6 +130,7 @@ drop policy if exists "Users submit to their own forms" on public.submissions;
 drop policy if exists "Authenticated users read responses" on public.submissions;
 drop policy if exists "Authenticated users submit responses" on public.submissions;
 drop policy if exists "Authenticated users update responses" on public.submissions;
+drop policy if exists "Admins delete responses" on public.submissions;
 create policy "Authenticated users read responses"
   on public.submissions for select to authenticated
   using (true);
@@ -146,11 +147,15 @@ create policy "Authenticated users update responses"
   using (true)
   with check (true);
 
+create policy "Admins delete responses"
+  on public.submissions for delete to authenticated
+  using ((select public.is_admin()));
+
 grant select on public.profiles to authenticated;
 grant select, update on public.profiles to service_role;
 grant select, insert, update, delete on public.forms to authenticated;
 grant select, insert, update, delete on public.choice_lists to authenticated;
-grant select, insert on public.submissions to authenticated;
+grant select, insert, delete on public.submissions to authenticated;
 revoke update on public.submissions from authenticated;
 grant update (data) on public.submissions to authenticated;
 grant execute on function public.is_admin() to authenticated;

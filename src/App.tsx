@@ -526,6 +526,18 @@ function App() {
     setSubmissions((current) => current.filter((item) => item.form_id !== form.id));
   }
 
+  async function deleteResponse(submission: Submission) {
+    if (!supabase || !isAdmin || !window.confirm("Delete this response permanently?")) return;
+    setError("");
+    const { error: deleteError } = await supabase.from("submissions").delete().eq("id", submission.id);
+    if (deleteError) {
+      setError(deleteError.message);
+      return;
+    }
+    setSubmissions((current) => current.filter((item) => item.id !== submission.id));
+    setNotice("Response deleted.");
+  }
+
   async function submitResponse(form: WorkForm, values: Record<string, Json>) {
     if (!supabase) return false;
     setError("");
@@ -778,6 +790,7 @@ function App() {
               onSubmit={submitResponse}
               onUpdateResponse={updateResponse}
               onDelete={() => void deleteForm(selectedForm)}
+              onDeleteResponse={(submission) => void deleteResponse(submission)}
               activeTab={activeTab}
               setActiveTab={setActiveTab}
             />
@@ -1628,6 +1641,7 @@ function FormWorkspace({
   onSubmit,
   onUpdateResponse,
   onDelete,
+  onDeleteResponse,
   activeTab,
   setActiveTab,
 }: {
@@ -1639,6 +1653,7 @@ function FormWorkspace({
   onSubmit: (form: WorkForm, values: Record<string, Json>) => Promise<boolean>;
   onUpdateResponse: (submissionId: string, values: Record<string, Json>) => Promise<boolean>;
   onDelete: () => void;
+  onDeleteResponse: (submission: Submission) => void;
   activeTab: "fill" | "responses";
   setActiveTab: (tab: "fill" | "responses") => void;
 }) {
@@ -1781,7 +1796,10 @@ function FormWorkspace({
                           <button className="button button-primary" disabled={savingEdit} onClick={() => void saveEditedResponse(submission.id)}>{savingEdit ? "Saving…" : "Save response"}</button>
                         </>
                       ) : (
-                        <button className="button button-secondary" onClick={() => startEditing(submission)}>Edit</button>
+                        <>
+                          <button className="button button-secondary" onClick={() => startEditing(submission)}>Edit</button>
+                          {canDelete && <button className="button button-danger-outline" onClick={() => onDeleteResponse(submission)}><Trash2 size={14} /> Delete</button>}
+                        </>
                       )}
                     </div>
                   </div>
