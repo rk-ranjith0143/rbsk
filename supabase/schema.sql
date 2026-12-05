@@ -25,10 +25,24 @@ create table if not exists public.forms (
   owner_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   title text not null check (char_length(title) between 1 and 100),
   description text not null default '' check (char_length(description) <= 500),
+  response_access text not null default 'own' check (response_access in ('all', 'own')),
   fields jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.forms add column if not exists response_access text;
+update public.forms set response_access = 'own' where response_access is null;
+alter table public.forms alter column response_access set default 'own';
+alter table public.forms alter column response_access set not null;
+do $$
+begin
+  alter table public.forms drop constraint if exists forms_response_access_check;
+  alter table public.forms add constraint forms_response_access_check
+    check (response_access in ('all', 'own'));
+exception
+  when duplicate_object then null;
+end $$;
 
 create table if not exists public.choice_lists (
   id uuid primary key default gen_random_uuid(),
@@ -154,9 +168,9 @@ create policy "Authenticated users read responses"
     or (select public.is_admin())
     or exists (
       select 1
-      from public.profiles
-      where profiles.id = (select auth.uid())
-        and profiles.response_access = 'all'
+      from public.forms
+      where forms.id = submissions.form_id
+        and forms.response_access = 'all'
     )
   );
 

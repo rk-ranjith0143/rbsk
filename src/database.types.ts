@@ -39,6 +39,7 @@ export type Database = {
           owner_id: string;
           title: string;
           description: string;
+          response_access: "all" | "own";
           fields: Json;
           created_at: string;
           updated_at: string;
@@ -48,6 +49,7 @@ export type Database = {
           owner_id?: string;
           title: string;
           description?: string;
+          response_access?: "all" | "own";
           fields?: Json;
           created_at?: string;
           updated_at?: string;
@@ -57,6 +59,7 @@ export type Database = {
           owner_id?: string;
           title?: string;
           description?: string;
+          response_access?: "all" | "own";
           fields?: Json;
           created_at?: string;
           updated_at?: string;
