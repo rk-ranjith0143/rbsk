@@ -149,7 +149,16 @@ drop policy if exists "Authenticated users update responses" on public.submissio
 drop policy if exists "Admins delete responses" on public.submissions;
 create policy "Authenticated users read responses"
   on public.submissions for select to authenticated
-  using (true);
+  using (
+    submitted_by = (select auth.uid())
+    or (select public.is_admin())
+    or exists (
+      select 1
+      from public.profiles
+      where profiles.id = (select auth.uid())
+        and profiles.response_access = 'all'
+    )
+  );
 
 create policy "Authenticated users submit responses"
   on public.submissions for insert to authenticated

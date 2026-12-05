@@ -115,7 +115,7 @@ Deno.serve(async (request: Request) => {
 
   const email = typeof body.email === "string" ? body.email.trim() : "";
   const role = body.role;
-  const responseAccess = body.responseAccess;
+  const responseAccess = role === "admin" ? "all" : body.responseAccess;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return respond(400, { error: "Enter a valid email address." });
   }

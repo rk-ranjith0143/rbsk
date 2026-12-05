@@ -1602,11 +1602,11 @@ function UserEditor({
         <form onSubmit={handleSubmit}>
           <div className="builder-scroll">
             <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required autoFocus /></label>
-            <label className="builder-label">Role<select value={role} disabled={user.id === currentUserId} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "user")}>
+            <label className="builder-label">Role<select value={role} disabled={user.id === currentUserId} onChange={(event) => { const nextRole = event.target.value === "admin" ? "admin" : "user"; setRole(nextRole); setResponseAccess(nextRole === "admin" ? "all" : "own"); }}>
               <option value="user">Team member</option>
               <option value="admin">Administrator</option>
             </select></label>
-            <label className="builder-label">Response access<select value={responseAccess} onChange={(event) => setResponseAccess(event.target.value === "all" ? "all" : "own")}>
+            <label className="builder-label">Response access<select value={role === "admin" ? "all" : responseAccess} disabled={role === "admin"} onChange={(event) => setResponseAccess(event.target.value === "all" ? "all" : "own")}>
               <option value="all">All responses</option>
               <option value="own">Own responses only</option>
             </select></label>
@@ -1650,11 +1650,11 @@ function UserCreator({ onClose, onCreate }: { onClose: () => void; onCreate: (em
           <div className="builder-scroll">
             <div className="builder-intro"><div className="builder-icon"><UserPlus size={22} /></div><div><strong>Set up a workspace account</strong><span>Choose the access level for this account.</span></div></div>
             <label className="builder-label">Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@company.com" autoComplete="email" required autoFocus /></label>
-            <label className="builder-label">Role<select value={role} onChange={(event) => { const nextRole = event.target.value === "admin" ? "admin" : "user"; setRole(nextRole); if (nextRole === "admin") setResponseAccess("all"); }}>
+            <label className="builder-label">Role<select value={role} onChange={(event) => { const nextRole = event.target.value === "admin" ? "admin" : "user"; setRole(nextRole); setResponseAccess(nextRole === "admin" ? "all" : "own"); }}>
               <option value="user">Team member</option>
               <option value="admin">Administrator</option>
             </select></label>
-            <label className="builder-label">Response access<select value={responseAccess} onChange={(event) => setResponseAccess(event.target.value === "all" ? "all" : "own")}>
+            <label className="builder-label">Response access<select value={role === "admin" ? "all" : responseAccess} disabled={role === "admin"} onChange={(event) => setResponseAccess(event.target.value === "all" ? "all" : "own")}>
               <option value="all">All responses</option>
               <option value="own">Own responses only</option>
             </select></label>
